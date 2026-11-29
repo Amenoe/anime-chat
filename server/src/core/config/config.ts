@@ -12,7 +12,7 @@ const cwd = process.cwd();
 const envFile = join(cwd, `.env.${nodeEnv}`);
 if (existsSync(envFile)) {
   loadEnv({ path: envFile, override: false });
-} else {
+} else if (nodeEnv !== 'test') {
   // eslint-disable-next-line no-console
   console.warn(
     `[config] missing ${envFile} — set env vars or create .env.${nodeEnv}`,

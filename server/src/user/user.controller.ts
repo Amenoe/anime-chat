@@ -100,7 +100,6 @@ export class UserController {
     return this.userService.updateStatus(id, updateUserDto);
   }
 
-  @UseGuards(AuthGuard('jwt'))
   /**
    * 弹幕偏好。
    *
@@ -119,6 +118,7 @@ export class UserController {
     return this.userService.updateDanmakuSettings(req.user.user_id, dto);
   }
 
+  @UseGuards(AuthGuard('jwt'))
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.userService.findOne(id);

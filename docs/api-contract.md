@@ -494,3 +494,17 @@ MinIO 头像（best-effort，失败只记日志不阻断 —— 账号都删了�
 - `GET /api/admin/config` → 返回白名单配置列表：`Array<{ key, type, value, defaultValue, description, min?, max?, overridden, updateBy, updateTime }>`
 - `PATCH /api/admin/config/:key`（body：`{ value: boolean | number | string }`）→ 校验白名单与值域 → 同事务写入 `system_config` 并记录 `admin_audit_log`（`action='config.update'`，`detail: { from, to }`）→ 事务提交后刷新本机内存配置对象。
 - 白名单键：`ai.enabled`（关闭后 `/api/ai/chat` 在写 SSE 头前直接 503）、`ai.dailyQuota`（0–10000，0=不限）、`ai.historyWindow`（2–50）、`qb.enabled`。非白名单键一律 400。
+
+### 7.7 健康检查与系统资源监控
+
+- `GET /api/health`（**公开，无鉴权**）→ 进程探活与 MySQL `SELECT 1` 连通性检查：
+  - 正常返回 HTTP `200`：`{ status: 'ok', uptimeSec, timestamp, checks: { database: { ok: true, latencyMs } } }`
+  - 数据库不可达时返回 HTTP `503`（`ServiceUnavailableException`），供 `remote-deploy.sh` 自动回滚与运维 cron 巡检判定。
+- `GET /api/admin/system/health`（**仅 root**，`AuthGuard('jwt'), RootGuard`）→ 返回：
+  - `status`（`'ok' | 'degraded'`）、`uptimeSec`、`nodeVersion`、`env`、`timestamp`、`warnings: string[]`
+  - `database`（`ok / latencyMs / error?`）
+  - `memory`（`rssBytes / heapUsedBytes / heapTotalBytes / systemTotalBytes / systemFreeBytes / systemUsedPct`）
+  - `disk`（分区容量、可用空间、使用率、`warning`（≥85% 告警））
+  - `directories`（聊天媒体 `uploads/chat`、HLS 转码缓存、BT 下载目录的文件数与字节占用）
+  - `services`（`ai` 与 `qbittorrent` 的开关与短超时探活状态）
+  - `runtime`（当前公开放映室数与房间在线人数）

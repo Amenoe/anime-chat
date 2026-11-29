@@ -579,7 +579,7 @@ curl -s -X POST http://127.0.0.1:8013/internal/ai/ping \
 | # | 检查 | 命令 / 操作 | 预期 |
 | --- | --- | --- | --- |
 | 1 | 前端 | `curl -I https://$DOMAIN/` | 200，返回 HTML |
-| 2 | 接口路由 | `curl -o /dev/null -w '%{http_code}' https://$DOMAIN/api/playback/health/qb` | 401 |
+| 2 | 接口健康检查 | `curl -s http://127.0.0.1:3000/api/health` | 200，`status: "ok"` 且 `database.ok: true` |
 | 3 | 后端健康 | `systemctl is-active anime-chat-server` | active |
 | 4 | 登录 | 页面注册/登录 | 进入首页，侧边栏完整 |
 | 5 | qB | 登录后 `GET /api/playback/health/qb` | `{"ok":true,"version":"v5.x"}` |
@@ -682,11 +682,18 @@ HLS 分片缓存在 `/tmp/anime-chat-hls`（或 `PLAYBACK_HLS_CACHE_DIR`），**
 **build job**（GitHub 托管 runner，Node 24.22.2 + pnpm 10.34.9）：
 
 1. 前后端 `pnpm install --frozen-lockfile`
-2. 前端 `type-check` + `build-only`（故意拆开，`build` 走 run-p 在 Linux + pnpm 10 会报错）
-3. 后端 `NODE_OPTIONS=--max-old-space-size=2048 nest build`
-4. 上传 `client/dist`、`server/dist` 与各自的 `package.json` / `pnpm-lock.yaml` 作为 artifact
+2. 前端 `type-check` + `lint` + `build-only`（故意拆开，`build` 走 run-p 在 Linux + pnpm 10 会报错）
+3. 后端 `tsc --noEmit -p tsconfig.build.json` + `CI=true pnpm test`（Jest 单元测试）+ `NODE_OPTIONS=--max-old-space-size=2048 nest build`
+4. 产物可移植性检查（禁止携带 `*.node` 原生二进制）
+5. 上传 `client/dist`、`server/dist` 与各自的 `package.json` / `pnpm-lock.yaml` 作为 artifact
 
-**deploy job**（`needs: build`，environment `production`）：
+**e2e job**（`needs: build`，附带真实 `mysql:8.0` service 容器）：
+
+1. 下载 `dist` 产物，安装后端生产依赖，导入 `docs/schema.sql` 建表
+2. 启动真实后端并等待 `GET /api/health` 返回 `200`
+3. 依次跑完 `server/scripts/auth-e2e.mjs`、`admin-e2e.mjs`、`core-e2e.mjs`；任一失败即阻断部署
+
+**deploy job**（`needs: [build, e2e]`，environment `production`）：
 
 1. 下载 artifact，用 `DEPLOY_SSH_KEY` 登录服务器
 2. `deploy.sh` 打包 → `scp` 到 `/tmp` → SSH 执行 `remote-deploy.sh`：
@@ -694,9 +701,23 @@ HLS 分片缓存在 `/tmp/anime-chat-hls`（或 `PLAYBACK_HLS_CACHE_DIR`），**
    - **只有 `pnpm-lock.yaml` 变了**才在服务器执行 `pnpm install --frozen-lockfile`
    - 原子切换 dist（先 `cp` 到 `.new`，再两次 `mv`），期间不会出现半个目录
    - `systemctl restart anime-chat-server`
-   - 健康检查：45 秒内 `/api/playback/health/qb` 返回 401（鉴权生效）或 200
+   - 健康检查：45 秒内 `GET /api/health` 返回 `200`（同时验证进程存活与 MySQL 连通）
    - 健康检查失败 → 自动恢复备份的 dist/lock、重装旧依赖、重启，并让流水线失败
 3. 发布记录写入 `/www/wwwroot/.anime-chat-deploy/last-deploy.json` 与 `history.log`，只保留最近 5 份备份
+
+### 20.5 生产健康与磁盘定时巡检（可选）
+
+仓库提供零依赖巡检脚本 `scripts/ops/health-check.mjs`，同时检查 `GET /api/health` 与系统盘使用率（默认 ≥85% 告警），异常时退出码为 `1` 并支持推送 Webhook（飞书 / 钉钉 / 企业微信 / 通用 JSON）：
+
+```bash
+# 手工试跑
+node /www/wwwroot/anime-chat/scripts/ops/health-check.mjs
+
+# 接入 crontab（每 10 分钟巡检一次）
+*/10 * * * * HEALTH_URL=http://127.0.0.1:3000/api/health DISK_WARN_PCT=85 ALERT_WEBHOOK_URL="https://..." /usr/local/bin/node /www/wwwroot/anime-chat/scripts/ops/health-check.mjs >> /var/log/anime-chat/health-check.log 2>&1
+```
+
+日常也可直接在管理后台 `/admin` →「系统状态与配置」查看实时 MySQL 延迟、磁盘使用率、内存占用与聊天媒体 / HLS / BT 目录空间。
 
 > 构建放在 runner 上而不是服务器：这台 2C2G 机器构建时会挤占线上内存/CPU，
 > 部署只做「收产物 + 重启」，正常 20 秒左右完成。

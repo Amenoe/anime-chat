@@ -493,7 +493,107 @@
             </section>
           </el-tab-pane>
 
-          <el-tab-pane label="系统配置" name="config" lazy>
+          <el-tab-pane label="系统状态与配置" name="config" lazy>
+            <section v-loading="healthLoading" class="admin-section">
+              <div class="health-head">
+                <h3 class="admin-section__title health-head__title">
+                  <span>服务健康与资源监控</span>
+                  <el-tag
+                    v-if="systemHealth"
+                    :type="systemHealth.status === 'ok' ? 'success' : 'danger'"
+                    size="small"
+                    effect="dark"
+                  >
+                    {{ systemHealth.status === 'ok' ? '运行正常' : '需要关注' }}
+                  </el-tag>
+                </h3>
+                <span v-if="systemHealth" class="user-cell__sub">
+                  {{ systemHealth.env }} · {{ systemHealth.nodeVersion }} · 运行
+                  {{ formatUptime(systemHealth.uptimeSec) }}
+                </span>
+              </div>
+
+              <el-alert
+                v-for="w in systemHealth?.warnings ?? []"
+                :key="w"
+                class="admin-alert"
+                type="warning"
+                show-icon
+                :closable="false"
+                :title="w"
+              />
+
+              <div v-if="systemHealth" class="stat-grid">
+                <div class="stat-card">
+                  <span class="stat-card__label">MySQL 数据库</span>
+                  <b class="stat-card__value">
+                    {{
+                      systemHealth.database.ok ? `${systemHealth.database.latencyMs} ms` : '异常'
+                    }}
+                  </b>
+                  <span class="stat-card__hint">
+                    {{
+                      systemHealth.database.ok ? 'SELECT 1 连通正常' : systemHealth.database.error
+                    }}
+                  </span>
+                </div>
+                <div class="stat-card">
+                  <span class="stat-card__label">磁盘使用率</span>
+                  <b class="stat-card__value" :class="{ 'is-danger': systemHealth.disk.warning }">
+                    {{ systemHealth.disk.error ? '未知' : `${systemHealth.disk.usedPct}%` }}
+                  </b>
+                  <span class="stat-card__hint">
+                    {{
+                      systemHealth.disk.error
+                        ? systemHealth.disk.error
+                        : `剩余 ${formatBytes(systemHealth.disk.freeBytes)} / 共 ${formatBytes(
+                            systemHealth.disk.totalBytes,
+                          )}`
+                    }}
+                  </span>
+                </div>
+                <div class="stat-card">
+                  <span class="stat-card__label">内存占用</span>
+                  <b class="stat-card__value">{{ formatBytes(systemHealth.memory.rssBytes) }}</b>
+                  <span class="stat-card__hint">
+                    堆 {{ formatBytes(systemHealth.memory.heapUsedBytes) }} · 宿主机已用
+                    {{ systemHealth.memory.systemUsedPct }}%
+                  </span>
+                </div>
+                <div class="stat-card">
+                  <span class="stat-card__label">在线状态</span>
+                  <b class="stat-card__value">
+                    {{ systemHealth.runtime.publicRooms }} 房 /
+                    {{ systemHealth.runtime.onlineUsers }} 人
+                  </b>
+                  <span class="stat-card__hint">
+                    AI：{{ serviceStatusText(systemHealth.services.ai) }} · qB：{{
+                      serviceStatusText(systemHealth.services.qbittorrent)
+                    }}
+                  </span>
+                </div>
+              </div>
+
+              <el-table
+                v-if="systemHealth"
+                :data="systemHealth.directories"
+                size="small"
+                class="admin-table health-dir-table"
+                stripe
+              >
+                <el-table-column label="可变数据目录" prop="label" width="180" />
+                <el-table-column label="路径" prop="path" min-width="240" show-overflow-tooltip />
+                <el-table-column label="文件数" width="110">
+                  <template #default="{ row }">
+                    {{ row.exists ? `${row.files}${row.truncated ? '+' : ''}` : '未创建' }}
+                  </template>
+                </el-table-column>
+                <el-table-column label="占用空间" width="120" align="right">
+                  <template #default="{ row }">{{ formatBytes(row.bytes) }}</template>
+                </el-table-column>
+              </el-table>
+            </section>
+
             <section class="admin-section">
               <h3 class="admin-section__title">
                 白名单运行时配置（修改后当前实例立即生效并记审计）
@@ -677,6 +777,7 @@ import {
   deleteAdminUser,
   getAdminAuditLogs,
   getAdminConfig,
+  getAdminSystemHealth,
   getAdminUserDetail,
   getAdminAiMessages,
   listAdminAiConversations,
@@ -696,6 +797,8 @@ import {
   type IAdminAuditLog,
   type IAdminAiMessage,
   type IAdminConversation,
+  type IAdminHealthServiceProbe,
+  type IAdminSystemHealth,
   type IAdminTrackEvent,
   type IAdminUser,
   type IAdminUserStats,
@@ -742,6 +845,44 @@ const configLoading = ref(false)
 const configSavingKey = ref('')
 const configItems = ref<ISystemConfigItem[]>([])
 const configDrafts = reactive<Record<string, boolean | number>>({})
+const healthLoading = ref(false)
+const systemHealth = ref<IAdminSystemHealth | null>(null)
+
+async function loadSystemHealth() {
+  healthLoading.value = true
+  try {
+    systemHealth.value = await getAdminSystemHealth()
+  } catch {
+    /* 拦截器已提示 */
+  } finally {
+    healthLoading.value = false
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
+  const val = bytes / 1024 ** idx
+  return `${val >= 100 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`
+}
+
+function formatUptime(sec: number): string {
+  const s = Math.max(0, Math.floor(sec || 0))
+  const d = Math.floor(s / 86400)
+  const h = Math.floor((s % 86400) / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  if (d > 0) return `${d}天 ${h}小时`
+  if (h > 0) return `${h}小时 ${m}分`
+  return `${m}分 ${s % 60}秒`
+}
+
+function serviceStatusText(probe: IAdminHealthServiceProbe): string {
+  if (!probe.enabled) return '已关闭'
+  if (probe.configured === false) return '未配置'
+  if (probe.ok) return probe.version ? `正常 (${probe.version})` : '正常'
+  return '不可达'
+}
 
 async function loadConfig() {
   configLoading.value = true
@@ -797,6 +938,7 @@ function onTabChange(name: unknown) {
   if (String(name) === 'config' && !configLoaded.value) {
     configLoaded.value = true
     void loadConfig()
+    void loadSystemHealth()
   }
 }
 
@@ -1385,7 +1527,7 @@ function onSizeChange(size: number) {
 /** 头部刷新按钮：按当前分区决定刷什么，避免在用户管理页刷了半天统计 */
 const busy = computed(() => {
   if (activeTab.value === 'users') return usersLoading.value || auditLoading.value
-  if (activeTab.value === 'config') return configLoading.value
+  if (activeTab.value === 'config') return configLoading.value || healthLoading.value
   return loading.value
 })
 
@@ -1396,6 +1538,7 @@ function onRefresh() {
   }
   if (activeTab.value === 'config') {
     void loadConfig()
+    void loadSystemHealth()
     return
   }
   void loadAll()
@@ -1963,6 +2106,31 @@ async function onDelete(row: IAdminUser) {
     align-items: center;
     justify-content: space-between;
   }
+}
+
+/* ── 系统状态卡片补充样式 ─────────────────────────────────── */
+.health-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+
+  &__title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 0;
+  }
+}
+
+.stat-card__value.is-danger {
+  color: var(--el-color-danger, #f56c6c);
+}
+
+.health-dir-table {
+  margin-top: 14px;
 }
 
 /* ── 弹窗 ─────────────────────────────────────────────────── */

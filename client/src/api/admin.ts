@@ -341,3 +341,69 @@ export function updateAdminConfig(key: string, value: boolean | number) {
     data: { value },
   })
 }
+
+// ── 系统健康与资源监控（`/api/admin/system/health`）───────────────
+
+export interface IAdminHealthDirUsage {
+  key: string
+  label: string
+  path: string
+  exists: boolean
+  bytes: number
+  files: number
+  truncated?: boolean
+}
+
+export interface IAdminHealthServiceProbe {
+  enabled: boolean
+  ok: boolean
+  configured?: boolean
+  latencyMs?: number
+  version?: string
+  error?: string
+}
+
+export interface IAdminSystemHealth {
+  status: 'ok' | 'degraded'
+  uptimeSec: number
+  nodeVersion: string
+  env: string
+  timestamp: string
+  warnings: string[]
+  database: {
+    ok: boolean
+    latencyMs: number
+    error?: string
+  }
+  memory: {
+    rssBytes: number
+    heapUsedBytes: number
+    heapTotalBytes: number
+    systemTotalBytes: number
+    systemFreeBytes: number
+    systemUsedPct: number
+  }
+  disk: {
+    path: string
+    totalBytes: number
+    freeBytes: number
+    usedBytes: number
+    usedPct: number
+    warning: boolean
+    warnThresholdPct: number
+    error?: string
+  }
+  directories: IAdminHealthDirUsage[]
+  services: {
+    ai: IAdminHealthServiceProbe
+    qbittorrent: IAdminHealthServiceProbe
+  }
+  runtime: {
+    publicRooms: number
+    onlineUsers: number
+  }
+}
+
+export function getAdminSystemHealth() {
+  return request.get<IAdminSystemHealth>({ url: '/admin/system/health' })
+}

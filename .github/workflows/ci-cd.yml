@@ -1,11 +1,12 @@
 # 持续集成 + 持续部署（GitHub Actions）
 #
 # 流程：
-#   PR / push 任意分支 ──► 构建与校验（安装依赖、类型检查、前后端构建）
-#   push main / 手动触发 ──► 构建校验通过后，发布产物到生产服务器并重启服务
+#   PR / push 任意分支 ──► 构建与单测（依赖、类型检查、lint、单测、前后端构建）
+#                      ──► 集成 E2E（起真实 MySQL 8.0 + 导入 schema.sql + 跑 auth/admin/core E2E）
+#   push main / 手动触发 ──► 构建、单测与 E2E 全部通过后，发布产物到生产服务器并重启服务
 #
-# 设计取舍：构建放在 GitHub 托管 runner 上（服务器只有 2C2G，构建会挤占线上资源），
-# 部署只做「上传 dist → 原子切换 → 必要时装依赖 → 重启 → 健康检查（失败自动回滚）」。
+# 设计取舍：构建与测试全部放在 GitHub 托管 runner 上（服务器只有 2C2G），
+# 部署只做「上传 dist → 原子切换 → 必要时装依赖 → 重启 → /api/health 健康检查（失败自动回滚）」。
 #
 # 需要在仓库 Settings → Secrets and variables → Actions 中配置：
 #   DEPLOY_SSH_KEY  部署专用私钥（ed25519，见 docs/DEPLOYMENT.md §20）
@@ -36,7 +37,7 @@ env:
 
 jobs:
   build:
-    name: 构建与校验
+    name: 构建与单元测试
     runs-on: ubuntu-latest
     steps:
       - name: 检出代码
@@ -67,8 +68,17 @@ jobs:
       - name: 前端类型检查
         run: pnpm --dir client type-check
 
+      - name: 前端代码检查
+        run: pnpm --dir client lint
+
       - name: 前端构建
         run: pnpm --dir client build-only
+
+      - name: 后端类型检查
+        run: pnpm --dir server exec tsc --noEmit -p tsconfig.build.json
+
+      - name: 后端单元测试（Jest）
+        run: CI=true pnpm --dir server test
 
       - name: 后端构建
         run: NODE_OPTIONS=--max-old-space-size=2048 pnpm --dir server build
@@ -98,10 +108,111 @@ jobs:
             server/package.json
             server/pnpm-lock.yaml
 
+  e2e:
+    name: 后端集成 E2E（MySQL 8.0）
+    needs: build
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_root_password
+          MYSQL_DATABASE: anime_chat
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci_root_password"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    env:
+      NODE_ENV: production
+      HOST: 127.0.0.1
+      PORT: 3000
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USERNAME: root
+      DB_PASSWORD: ci_root_password
+      DB_DATABASE: anime_chat
+      JWT_SECRET: ci-only-jwt-secret-0123456789abcdef
+      JWT_REFRESH_SECRET: ci-only-refresh-secret-0123456789abcdef
+      MINIO_ACCESS_KEY: ci-minio
+      MINIO_SECRET_KEY: ci-minio
+      QB_ENABLED: 'false'
+      AI_ENABLED: 'false'
+      BASE: http://127.0.0.1:3000/api
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: server/pnpm-lock.yaml
+
+      - name: 安装后端运行依赖
+        run: pnpm --dir server install --frozen-lockfile --prod
+
+      - name: 初始化测试数据库（docs/schema.sql）
+        run: |
+          set -euo pipefail
+          if ! command -v mysql >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y mysql-client
+          fi
+          # 兼容 mysql2 2.3.x 非 TLS 连接，避免 caching_sha2_password 首次握手失败
+          MYSQL_PWD="$DB_PASSWORD" mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USERNAME" \
+            -e "ALTER USER 'root'@'%' IDENTIFIED WITH mysql_native_password BY '${DB_PASSWORD}'; FLUSH PRIVILEGES;"
+          MYSQL_PWD="$DB_PASSWORD" mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USERNAME" "$DB_DATABASE" < docs/schema.sql
+
+      - name: 启动后端并执行全套 E2E
+        run: |
+          set -euo pipefail
+          (cd server && node dist/main.js > /tmp/ci-server.log 2>&1) &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+
+          READY=false
+          for _ in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
+              READY=true
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$READY" != "true" ]; then
+            echo "::error::后端未能在 30 秒内通过 /api/health" >&2
+            cat /tmp/ci-server.log >&2 || true
+            exit 1
+          fi
+
+          FAILED=0
+          node server/scripts/auth-e2e.mjs || FAILED=1
+          node server/scripts/admin-e2e.mjs || FAILED=1
+          node server/scripts/core-e2e.mjs || FAILED=1
+
+          if [ "$FAILED" -ne 0 ]; then
+            echo "=== 后端日志 ===" >&2
+            cat /tmp/ci-server.log >&2 || true
+            exit 1
+          fi
+
   deploy:
     name: 部署到生产
-    needs: build
-    # 只有 main 分支的 push 或手动触发才部署；PR 只跑构建校验
+    needs: [build, e2e]
+    # 只有 main 分支的 push 或手动触发才部署；PR 只跑构建校验与 E2E
     if: >-
       github.event_name != 'pull_request' &&
       (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
@@ -136,7 +247,7 @@ jobs:
 
       - name: 发布
         env:
-          # 不指定 DEPLOY_SSH_KEY 时脚本默认用 ~/.ssh/deploy_key（上一一步写入）
+          # 不指定 DEPLOY_SSH_KEY 时脚本默认用 ~/.ssh/deploy_key（上一步写入）
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || '8.130.120.172' }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER || 'root' }}
         run: bash scripts/deploy/deploy.sh

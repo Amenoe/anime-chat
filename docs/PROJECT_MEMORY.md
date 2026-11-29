@@ -33,7 +33,7 @@
 | 启动 | `pnpm dev`（localhost:8012） | `pnpm start:dev`（localhost:3000） | `mvn spring-boot:run`（localhost:8013） |
 | 类型检查 | `pnpm type-check` | `pnpm exec tsc --noEmit -p tsconfig.build.json` | `mvn -q -B compile` |
 | 构建 | `pnpm build-only`（跳过类型检查）/ `pnpm build` | `pnpm run build` | `mvn -B package -DskipTests` |
-| 测试 | 无测试框架 | jest 已配但 0 spec | `mvn test`（`BangumiClientTest` **打真实 Bangumi 接口**，需联网） |
+| 测试 | 无测试框架 | `pnpm test`（Jest 9 套 40 用例，离线零依赖）；E2E：`pnpm run e2e:auth` / `e2e:admin` / `e2e:core` | `mvn test`（`BangumiClientTest` **打真实 Bangumi 接口**，需联网） |
 | 提交 | emoji 前缀 Angular 风格（commitlint + husky） | 同左 | 同左（手动遵守，无 hook） |
 
 > Maven 不在默认 PATH 时：`export PATH="$PATH:/Users/rain/Java/apache-maven-3.9.9/bin"`；本机 JDK 25（Boot 4 基线 Java 17，`anime-ai` 编译目标 21）。
@@ -61,7 +61,7 @@ Commit 前缀：`🌟feat` `🐛fix` `📝docs` `💎style` `🌠refactor` `🚀
 
 - 全局响应 `{ code, message, data }`（TransformInterceptor）；错误由 HttpExceptionFilter 统一，**并带真实 HTTP 状态码**（前端静默刷新依赖这一点）
 - 鉴权：passport-jwt + **双 token**（accessToken 短时效不落库 / refreshToken 长时效落库可吊销，刷新即轮换）；流接口额外支持 `?token=`（video/hls 无法带 Header）
-- 模块：auth / user / user-anime / group（旧聊天）/ room（放映室）/ chat（Socket Gateway）/ playback（播放）/ media-source（数据源）/ storage（MinIO 头像）/ ai（网关）/ track（埋点）/ admin（管理端）
+- 模块：auth / user / user-anime / group（旧聊天）/ room（放映室）/ chat（Socket Gateway）/ playback（播放）/ media-source（数据源）/ storage（MinIO 头像）/ ai（网关）/ track（埋点）/ admin（管理端）/ health（健康与资源监控）
 - 数据库：MySQL `anime_chat`；dev 用 TypeORM `synchronize: true`，**生产关掉并用 `docs/schema.sql` 建表**
 - 头像存 MinIO Private 桶，DB 记代理路径 `/api/images/avatars/...`，前端经 `resolveAvatarUrl` 访问
 
@@ -147,10 +147,19 @@ Commit 前缀：`🌟feat` `🐛fix` `📝docs` `💎style` `🌠refactor` `🚀
 | 24 | P2 | 字幕字号可调（ASS 特效暂不做） | ✅ 2026-10-31 | `AnimePlayer` 用 `video::cue` 动态规则给 80/100/130/160% 四档，localStorage 持久化；ASS 特效（描边/字体/定位）需要 JASSUB 或服务端烧录，方案已写进 `playback-architecture.md`，未实现 |
 | 23 | P2 | 内嵌字幕显示（ASS→VTT） | ✅ 2026-10-30 | `GET .../subtitles` + `.../subtitle/:track.vtt`；ASS 只保留对白；双语同刻 cue 合并成一条多行；前端 `AnimePlayer` 单选轨道下拉。**外挂字幕文件仍不下载**（用户明确只做内嵌） |
 | 25 | P1 | 方案 B：AI + 放映室产品闭环（放映大厅 / AI 卡片一键看与追番 / 房内追番自动流转） | ✅ 2026-11-28 | 新增 `GET /api/rooms/public` 与 `/rooms` 放映大厅、首页「正在放映」横滑条；AI 卡片支持「一起看」一键建房与「+ 想看 / 状态切换」；放映室内同步追番与自动流转 `wish → watching → done`。见 §4 |
+| 26 | P1 | 方案 D：工程基建与可靠性（Jest 核心单测 / CI 接入真实 MySQL E2E / 健康检查与磁盘监控） | ✅ 2026-11-29 | 修复 `GET /api/user/:id` 漏挂 JWT 守卫（`auth-e2e` 24/24 全绿）；新增 `GET /api/health`、`GET /api/admin/system/health`、运维巡检脚本 `scripts/ops/health-check.mjs` 与 `/admin` 系统状态面板；补齐 9 套 40 个后端 Jest 单测；`.github/workflows/ci-cd.yml` 接入前端 lint、后端单测与 MySQL 8.0 三套 E2E 门禁，`remote-deploy.sh` 切换至 `/api/health` 判活。见 §4 |
 
 ---
 
 ## 4. 修复记录
+
+### 2026-11-29 · 方案 D · 工程基建与可靠性（单测 / CI 集成 E2E / 健康检查与磁盘监控）
+
+- **健康检查与资源监控**：新增 `HealthModule`：公开探活 `GET /api/health`（校验进程 + MySQL `SELECT 1`，DB 异常返回 503）与 root 专属 `GET /api/admin/system/health`（MySQL 延迟、进程与宿主机内存、磁盘使用率 ≥85% 告警、聊天媒体 / HLS / BT 目录空间、AI & qB 短超时探活、公开放映室与在线人数）；`remote-deploy.sh` 健康检查切换为 `GET /api/health`（严格 `200` 才算健康）；新增零依赖巡检脚本 `scripts/ops/health-check.mjs`（支持 `ALERT_WEBHOOK_URL`）；管理后台 `/admin`「系统状态与配置」Tab 顶部新增实时健康与目录占用面板。
+- **修复 `GET /api/user/:id` 鉴权遗漏**：补齐 `UserController.findOne` 的 `@UseGuards(AuthGuard('jwt'))`（并去除相邻重复装饰器），消除匿名按 ID 查用户缺口并使 `auth-e2e.mjs` 回归 24/24 全绿。
+- **后端核心单元测试（Jest）**：在 `server/package.json` 补齐 `moduleNameMapper`（`^src/(.*)$`）与 `test/jest.setup.ts` 离线环境预置，新增 9 套共 40 个单元测试（`sql`、`RootGuard`、`JwtStrategy`、`RefreshTokenService`、`UserAnimeService`、`RoomService`、`AdminConfigService`、`ChatMediaService`、`HealthService`）。
+- **CI 门禁升级（`.github/workflows/ci-cd.yml`）**：`build` job 补齐前端 `lint`、后端 `tsc --noEmit` 与 `CI=true pnpm test`；新增 `e2e` job（挂载真实 `mysql:8.0` service 容器，导入 `docs/schema.sql`，真实启动后端运行 `auth-e2e.mjs` + `admin-e2e.mjs` + 新增的 `core-e2e.mjs`）；`deploy` job 改为 `needs: [build, e2e]`，任一单测或 E2E 失败阻断生产部署。
+- **验证**：前端 `pnpm build && pnpm lint` 全绿；后端 `tsc --noEmit` / `CI=true pnpm test`（9 套 40/40 通过）/ `nest build` / `eslint` / `prettier --check` 全绿；`bash -n scripts/deploy/remote-deploy.sh` 通过；本地真实启服验收 `scripts/ops/health-check.mjs` 正常返回 0、`e2e:auth` 24/24、`e2e:admin` 59/59、`e2e:core` 20/20 全绿且零测试数据残留。
 
 ### 2026-11-28 · 方案 B · AI + 放映室产品闭环
 

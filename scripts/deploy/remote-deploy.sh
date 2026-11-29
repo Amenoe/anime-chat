@@ -19,7 +19,7 @@ DEPLOY_ROOT=/www/wwwroot/.anime-chat-deploy
 RELEASES="$DEPLOY_ROOT/releases"
 KEEP_RELEASES=5
 SERVICE=anime-chat-server
-HEALTH_URL=http://127.0.0.1:3000/api/playback/health/qb
+HEALTH_URL=http://127.0.0.1:3000/api/health
 HEALTH_TIMEOUT=45
 
 STAMP=$(date +%Y%m%d-%H%M%S)
@@ -140,7 +140,7 @@ wait_healthy() {
   while ((SECONDS - start < HEALTH_TIMEOUT)); do
     if systemctl is-active --quiet "$SERVICE"; then
       code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$HEALTH_URL" 2>/dev/null || true)
-      if [ "$code" = "401" ] || [ "$code" = "200" ]; then return 0; fi
+      if [ "$code" = "200" ]; then return 0; fi
     fi
     sleep 2
   done

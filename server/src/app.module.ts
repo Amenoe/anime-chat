@@ -14,6 +14,7 @@ import { AiModule } from './ai/ai.module';
 import { DanmakuModule } from './danmaku/danmaku.module';
 import { TrackModule } from './track/track.module';
 import { AdminModule } from './admin/admin.module';
+import { HealthModule } from './health/health.module';
 
 @Module({
   imports: [
@@ -39,6 +40,7 @@ import { AdminModule } from './admin/admin.module';
     TrackModule,
     AdminModule,
     DanmakuModule,
+    HealthModule,
   ],
 })
 export class AppModule {}

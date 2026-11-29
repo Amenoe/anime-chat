@@ -17,7 +17,7 @@
  * 测试账号与测试数据会在结束时清理。退出码非 0 表示有用例失败。
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -72,11 +72,23 @@ async function call(method, path, { body, token } = {}) {
 
 // ── 数据库直连（只为「授予 root」与「查孤儿」，见文件头说明）──────
 function loadDbConfig() {
-  const text = readFileSync(join(HERE, '..', '.env.development'), 'utf8');
   const env = {};
-  for (const line of text.split('\n')) {
-    const m = /^([A-Z_]+)=(.*)$/.exec(line.trim());
-    if (m) env[m[1]] = m[2];
+  const envFile = join(HERE, '..', '.env.development');
+  if (existsSync(envFile)) {
+    const text = readFileSync(envFile, 'utf8');
+    for (const line of text.split('\n')) {
+      const m = /^([A-Z_]+)=(.*)$/.exec(line.trim());
+      if (m) env[m[1]] = m[2];
+    }
+  }
+  for (const key of [
+    'DB_HOST',
+    'DB_PORT',
+    'DB_USERNAME',
+    'DB_PASSWORD',
+    'DB_DATABASE',
+  ]) {
+    if (process.env[key]) env[key] = process.env[key];
   }
   return env;
 }
@@ -87,17 +99,19 @@ function sql(query) {
     '-N',
     '-B',
     '-h',
-    DB.DB_HOST || 'localhost',
+    DB.DB_HOST || '127.0.0.1',
     '-P',
     DB.DB_PORT || '3306',
     '-u',
     DB.DB_USERNAME || 'root',
-    `-p${DB.DB_PASSWORD}`,
     DB.DB_DATABASE || 'anime_chat',
     '-e',
     query,
   ];
-  return execFileSync('mysql', args, { encoding: 'utf8' }).trim();
+  return execFileSync('mysql', args, {
+    encoding: 'utf8',
+    env: { ...process.env, MYSQL_PWD: DB.DB_PASSWORD || '' },
+  }).trim();
 }
 
 /**
