@@ -138,6 +138,7 @@ import { addPlayHistory } from '@/utils/play-history'
 import AnimePlayer from '@/components/Player/AnimePlayer.vue'
 import SourceDrawer from '@/components/Room/SourceDrawer.vue'
 import { useSourceSearch } from '@/composables/useSourceSearch'
+import { usePlaybackSync } from '@/composables/usePlaybackSync'
 import { fetchDanmaku } from '@/api/danmaku'
 import type { Danmu } from 'artplayer-plugin-danmuku'
 import DanmakuList from '@/components/Player/DanmakuList.vue'
@@ -404,8 +405,17 @@ watch(
 let lastHeartbeat = 0
 const HEARTBEAT_INTERVAL = 8000
 
+const { checkRateReset } = usePlaybackSync({
+  isHost,
+  playbackState,
+  playerRef,
+})
+
 function onTimeUpdate(currentTime: number) {
-  if (!isHost.value) return
+  if (!isHost.value) {
+    checkRateReset(currentTime)
+    return
+  }
   const now = Date.now()
   if (now - lastHeartbeat < HEARTBEAT_INTERVAL) return
   lastHeartbeat = now
@@ -429,24 +439,6 @@ function onSeek(currentTime: number) {
   if (!isHost.value) return
   roomStore.sendControl('seek', { position: currentTime })
 }
-
-watch(playbackState, (ps) => {
-  if (!ps || isHost.value) return
-  const p = playerRef.value
-  if (!p) return
-  const art = p.getPlayer()
-  if (!art) return
-
-  // 播放中：补偿自 server_time 起的流逝；暂停：对齐到暂停点
-  const target =
-    !ps.paused && ps.server_time ? ps.position + (Date.now() - ps.server_time) / 1000 : ps.position
-
-  // 先对齐进度，再应用播放/暂停状态，避免 play() 被随后的 seek 打断
-  if (Math.abs(art.currentTime - target) > 1.5) {
-    p.seekTo(target)
-  }
-  p.setPaused(ps.paused)
-})
 
 // 开播 / 换源 / 切集时记录最近播放（进房即同步已有源，viewer 也会记录）
 watch(

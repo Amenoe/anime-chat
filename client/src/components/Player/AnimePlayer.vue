@@ -283,28 +283,46 @@ function createPlayer(url: string) {
         if (Hls.isSupported()) {
           const hls = new Hls({
             enableWorker: true,
-            // 分片是服务端按需转码的（第一次请求约 1s），给足缓冲与重试
-            maxBufferLength: 30,
-            maxMaxBufferLength: 60,
+            // 服务端批量预转码 + 磁盘缓存：加大前向缓冲并开启分片预取，减少多人同看偶发抖动
+            maxBufferLength: 45,
+            maxMaxBufferLength: 90,
+            backBufferLength: 30,
+            startFragPrefetch: true,
+            maxBufferHole: 0.5,
             fragLoadPolicy: {
               default: {
-                maxTimeToFirstByteMs: 20000,
+                maxTimeToFirstByteMs: 30000,
                 maxLoadTimeMs: 120000,
                 timeoutRetry: {
-                  maxNumRetry: 8,
+                  maxNumRetry: 10,
                   retryDelayMs: 1000,
-                  maxRetryDelayMs: 8000,
+                  maxRetryDelayMs: 6000,
                 },
                 errorRetry: {
-                  maxNumRetry: 8,
+                  maxNumRetry: 10,
                   retryDelayMs: 1000,
-                  maxRetryDelayMs: 8000,
+                  maxRetryDelayMs: 6000,
                 },
               },
             },
             xhrSetup(xhr) {
               xhr.withCredentials = false
             },
+          })
+          // 致命媒体/网络错误优先就地恢复，避免直接销毁重建整个播放器导致画面黑屏回跳
+          let mediaRecoverCount = 0
+          let networkRecoverCount = 0
+          hls.on(Hls.Events.ERROR, (_event, data) => {
+            if (!data.fatal) return
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoverCount < 3) {
+              mediaRecoverCount += 1
+              hls.recoverMediaError()
+              return
+            }
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoverCount < 3) {
+              networkRecoverCount += 1
+              hls.startLoad()
+            }
           })
           hls.loadSource(u)
           hls.attachMedia(video)
@@ -496,15 +514,29 @@ function setPaused(paused: boolean) {
   if (!player) return
   if (paused) {
     userPaused = true
-    player.pause()
+    if (!player.video.paused) player.pause()
   } else {
     userPaused = false
+    // 已在播放时不重复调 play()，避免每 8s 心跳产生无谓调用
+    if (!player.video.paused && !player.video.ended) return
     // play() 返回 promise，seek 缓冲 / 自动播放策略下可能 reject，需兜住
     const r = player.play?.()
     if (r && typeof (r as Promise<void>).catch === 'function') {
       ;(r as Promise<void>).catch(() => {})
     }
   }
+}
+
+function setPlaybackRate(rate: number) {
+  if (!player?.video) return
+  const clamped = Math.min(1.5, Math.max(0.5, rate))
+  if (Math.abs(player.video.playbackRate - clamped) > 0.005) {
+    player.video.playbackRate = clamped
+  }
+}
+
+function getPlaybackRate(): number {
+  return player?.video?.playbackRate ?? 1
 }
 
 function getPlayer(): Artplayer | null {
@@ -541,7 +573,7 @@ onBeforeUnmount(() => {
   destroy()
 })
 
-defineExpose({ seekTo, setPaused, getPlayer, clearHint })
+defineExpose({ seekTo, setPaused, setPlaybackRate, getPlaybackRate, getPlayer, clearHint })
 </script>
 
 <style scoped lang="less">

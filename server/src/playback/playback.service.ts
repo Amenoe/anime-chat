@@ -44,9 +44,24 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
   private hlsCleanupTimer: NodeJS.Timeout | null = null;
   /** 同一分片并发生成时复用同一个转码任务 */
   private segmentTasks = new Map<string, Promise<string>>();
-  /** 分片转码并发上限：每个 ffmpeg 都吃 CPU，开太多会把播放拖死 */
+  /** 分片转码并发闸门：按 urgent（客户端实时请求）> prefetch（后台预转码）两级调度 */
   private activeTranscodes = 0;
-  private transcodeQueue: Array<() => void> = [];
+  private urgentQueue: Array<() => void> = [];
+  private prefetchQueue: Array<() => void> = [];
+  /** 正在执行的后台预转码任务（高优 seek 请求到来时可抢占中止，已落盘分片保留） */
+  private activePrefetchJobs = new Map<
+    AbortController,
+    { segDir: string; startIndex: number; endIndex: number }
+  >();
+  /** 每个会话是否已有排队/执行中的预转码，避免重复堆叠任务 */
+  private prefetchQueuedSessions = new Set<string>();
+  /** 每个会话最近一次播放/预热的分片位置与时间，供预转码滑动窗口参考 */
+  private sessionHlsCursor = new Map<
+    string,
+    { index: number; touchedAt: number }
+  >();
+  /** 非 ready 会话在高频分片请求下的 refresh 节流 */
+  private lastRefreshAt = new Map<string, number>();
 
   constructor(
     @InjectRepository(PlaybackSession)
@@ -77,6 +92,10 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
   onModuleDestroy() {
     if (this.timer) clearInterval(this.timer);
     if (this.hlsCleanupTimer) clearInterval(this.hlsCleanupTimer);
+    for (const controller of Array.from(this.activePrefetchJobs.keys())) {
+      controller.abort();
+    }
+    this.activePrefetchJobs.clear();
   }
 
   async qbHealth() {
@@ -467,7 +486,7 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
         outPath,
       );
       return outPath;
-    });
+    }, 'urgent');
     this.segmentTasks.set(outPath, task);
     try {
       await task;
@@ -490,7 +509,7 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     token?: string,
   ): Promise<string> {
     const session = await this.findOwned(id, userId);
-    await this.refreshOne(session);
+    await this.refreshThrottled(session);
     if (session.status === 'failed') {
       throw new BadRequestException(session.error_message || '播放失败');
     }
@@ -505,6 +524,10 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     if (duration < 1) {
       throw new ServiceUnavailableException('正在读取视频信息，请稍候');
     }
+
+    // 拿到 playlist 即在低优先级后台预热片头分片，利用选源/开播前的空闲时间提前建缓冲
+    this.touchHlsCursor(session.id, 0);
+    this.schedulePrefetch(session, probed);
 
     const seg = transcodeConfig.segmentSeconds;
     const count = Math.ceil(duration / seg);
@@ -525,14 +548,19 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     return lines.join('\n');
   }
 
-  /** 单个 HLS 分片：命中缓存直接给文件，否则按需转码（并发去重 + 限流） */
+  /**
+   * 单个 HLS 分片：
+   * - 命中磁盘缓存直接返回，并顺手触发后台前瞻预转码；
+   * - 命中在途任务（含批量转码中的后续分片）直接复用等待；
+   * - 未命中时以「高优先级批量切片」启动，首片落盘即刻返回（~2s），同进程继续产出后续数片。
+   */
   async getHlsSegment(
     id: string,
     userId: string,
     index: number,
   ): Promise<{ path: string; size: number }> {
     const session = await this.findOwned(id, userId);
-    await this.refreshOne(session);
+    await this.refreshThrottled(session);
     if (session.status === 'failed') {
       throw new BadRequestException(session.error_message || '播放失败');
     }
@@ -557,18 +585,59 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
       throw new ServiceUnavailableException('该位置尚未下载，请稍候');
     }
 
-    const outPath = join(this.transcoder.segmentDir(session.id), `${index}.ts`);
+    this.touchHlsCursor(session.id, index);
+
+    const segDir = this.transcoder.segmentDir(session.id);
+    const outPath = join(segDir, `${index}.ts`);
     if (this.isFilePath(outPath)) {
+      this.schedulePrefetch(session, probed);
       return { path: outPath, size: statSync(outPath).size };
     }
 
     const inflight = this.segmentTasks.get(outPath);
     if (inflight) {
+      this.schedulePrefetch(session, probed);
       const path = await inflight;
       return { path, size: statSync(path).size };
     }
 
-    const task = this.runWithConcurrencyLimit(async () => {
+    // 高优请求到来时，如所有槽位被无关的后台预转码占满，立即抢占中止（已落盘分片不丢）
+    this.preemptUnrelatedPrefetch(segDir, index);
+
+    const batch = this.enqueueBatchTranscode(
+      session,
+      probed,
+      index,
+      transcodeConfig.batchSegments,
+      'urgent',
+    );
+    if (batch) {
+      try {
+        const path = await batch.firstSegment;
+        this.schedulePrefetch(session, probed);
+        return { path, size: statSync(path).size };
+      } catch (e) {
+        // 批量切片偶发异常时回落单分片精确转码兜底，确保当前播放不断流
+        if (this.isFilePath(outPath)) {
+          this.schedulePrefetch(session, probed);
+          return { path: outPath, size: statSync(outPath).size };
+        }
+        this.logger.warn(
+          `batch hls ${session.id}#${index} failed, fallback single: ${
+            e instanceof Error ? e.message : e
+          }`,
+        );
+      }
+    }
+
+    // 单分片兜底（或 batchSegments === 1）
+    const existing = this.segmentTasks.get(outPath);
+    if (existing) {
+      const path = await existing;
+      return { path, size: statSync(path).size };
+    }
+    const fallbackTask = this.runWithConcurrencyLimit(async () => {
+      if (this.isFilePath(outPath)) return outPath;
       await this.transcoder.transcodeSegment(
         session.local_path,
         start,
@@ -577,13 +646,300 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
         outPath,
       );
       return outPath;
-    });
-    this.segmentTasks.set(outPath, task);
+    }, 'urgent');
+    this.segmentTasks.set(outPath, fallbackTask);
     try {
-      const path = await task;
+      const path = await fallbackTask;
+      this.schedulePrefetch(session, probed);
       return { path, size: statSync(path).size };
     } finally {
       this.segmentTasks.delete(outPath);
+    }
+  }
+
+  /**
+   * 计算从 `startIndex` 起可连续批量转码的分片数：
+   * 遇到已缓存分片、已在途分片、未下载边界或片尾即截断，避免重复转码。
+   */
+  computeBatchCount(
+    session: PlaybackSession,
+    duration: number,
+    startIndex: number,
+    maxCount: number,
+  ): number {
+    const seg = transcodeConfig.segmentSeconds;
+    const total = Math.ceil(duration / seg);
+    const downloaded = this.downloadedSeconds(session, duration);
+    const segDir = this.transcoder.segmentDir(session.id);
+    const limit = Math.max(1, maxCount);
+
+    let count = 0;
+    for (let i = 0; i < limit; i++) {
+      const idx = startIndex + i;
+      if (idx >= total) break;
+      const segStart = idx * seg;
+      if (session.status !== 'ready' && downloaded + 1 < segStart) break;
+      const p = join(segDir, `${idx}.ts`);
+      if (this.isFilePath(p) || this.segmentTasks.has(p)) break;
+      count += 1;
+    }
+    return count;
+  }
+
+  /**
+   * 发起一次批量（或单分片）HLS 转码任务，并把该批次覆盖的所有分片都挂进 `segmentTasks`：
+   * - 同一时间多个观众请求同一批次的任意分片都能共享结果；
+   * - 首片一旦落盘立刻 resolve，不用等整批结束。
+   */
+  private enqueueBatchTranscode(
+    session: PlaybackSession,
+    probed: ProbedMedia,
+    startIndex: number,
+    maxCount: number,
+    priority: 'urgent' | 'prefetch',
+  ): { firstSegment: Promise<string>; batchDone: Promise<boolean> } | null {
+    const duration = probed.durationSec || 0;
+    const seg = transcodeConfig.segmentSeconds;
+    const batchCount = this.computeBatchCount(
+      session,
+      duration,
+      startIndex,
+      maxCount,
+    );
+    if (batchCount <= 0) return null;
+
+    const segDir = this.transcoder.segmentDir(session.id);
+    const startSec = startIndex * seg;
+
+    // 仅需 1 片时直接走单分片路径，零临时目录开销
+    if (batchCount === 1) {
+      const outPath = join(segDir, `${startIndex}.ts`);
+      const dur = Math.min(seg, duration - startSec);
+      const task = this.runWithConcurrencyLimit(async () => {
+        if (this.isFilePath(outPath)) return outPath;
+        await this.transcoder.transcodeSegment(
+          session.local_path,
+          startSec,
+          dur,
+          probed,
+          outPath,
+        );
+        return outPath;
+      }, priority);
+      // 防止无人 await 的后台预转码抛错触发 UnhandledRejection
+      if (priority === 'prefetch') task.catch(() => undefined);
+      this.segmentTasks.set(outPath, task);
+      void task.finally(() => {
+        if (this.segmentTasks.get(outPath) === task) {
+          this.segmentTasks.delete(outPath);
+        }
+      });
+      const batchDone = task.then(
+        () => true,
+        () => false,
+      );
+      return { firstSegment: task, batchDone };
+    }
+
+    type Deferred = {
+      path: string;
+      promise: Promise<string>;
+      resolve: (p: string) => void;
+      reject: (e: Error) => void;
+      settled: boolean;
+    };
+
+    const deferreds = new Map<number, Deferred>();
+    for (let i = 0; i < batchCount; i++) {
+      const idx = startIndex + i;
+      const p = join(segDir, `${idx}.ts`);
+      let resFn!: (v: string) => void;
+      let rejFn!: (e: Error) => void;
+      const promise = new Promise<string>((res, rej) => {
+        resFn = res;
+        rejFn = rej;
+      });
+      // 批量内除首片外的后续分片可能此刻尚无 HTTP 请求 await，避免未捕获拒绝
+      promise.catch(() => undefined);
+      deferreds.set(idx, {
+        path: p,
+        promise,
+        resolve: resFn,
+        reject: rejFn,
+        settled: false,
+      });
+      this.segmentTasks.set(p, promise);
+    }
+
+    const firstSegment = deferreds.get(startIndex)?.promise;
+    if (!firstSegment) return null;
+
+    const totalDurationSec = Math.min(
+      batchCount * seg,
+      Math.max(0.5, duration - startSec),
+    );
+    const abortController =
+      priority === 'prefetch' ? new AbortController() : undefined;
+
+    const cleanupEntry = (idx: number, d: Deferred) => {
+      if (this.segmentTasks.get(d.path) === d.promise) {
+        this.segmentTasks.delete(d.path);
+      }
+      deferreds.delete(idx);
+    };
+
+    const batchDone = this.runWithConcurrencyLimit(async () => {
+      if (abortController) {
+        this.activePrefetchJobs.set(abortController, {
+          segDir,
+          startIndex,
+          endIndex: startIndex + batchCount - 1,
+        });
+      }
+      try {
+        await this.transcoder.transcodeSegmentBatch({
+          filePath: session.local_path,
+          startIndex,
+          segmentCount: batchCount,
+          startSec,
+          totalDurationSec,
+          segmentSec: seg,
+          probed,
+          outDir: segDir,
+          signal: abortController?.signal,
+          onSegmentReady: (idx, readyPath) => {
+            const d = deferreds.get(idx);
+            if (!d || d.settled) return;
+            d.settled = true;
+            cleanupEntry(idx, d);
+            d.resolve(readyPath);
+          },
+        });
+
+        // 收尾：若某片已落盘则补 resolve，否则 reject 让调用方兜底
+        for (const [idx, d] of Array.from(deferreds.entries())) {
+          if (d.settled) continue;
+          d.settled = true;
+          cleanupEntry(idx, d);
+          if (this.isFilePath(d.path)) {
+            d.resolve(d.path);
+          } else {
+            d.reject(new Error(`分片 ${idx} 批量转码未产出`));
+          }
+        }
+        return true;
+      } catch (err) {
+        const error =
+          err instanceof Error ? err : new Error(String(err || '转码失败'));
+        for (const [idx, d] of Array.from(deferreds.entries())) {
+          if (d.settled) continue;
+          d.settled = true;
+          cleanupEntry(idx, d);
+          if (this.isFilePath(d.path)) {
+            d.resolve(d.path);
+          } else {
+            d.reject(error);
+          }
+        }
+        return false;
+      } finally {
+        if (abortController) {
+          this.activePrefetchJobs.delete(abortController);
+        }
+      }
+    }, priority);
+
+    return { firstSegment, batchDone };
+  }
+
+  /** 记录会话最近播放游标（多观众取较大值，便于预转码跑在最前方） */
+  private touchHlsCursor(sessionId: string, index: number) {
+    const now = Date.now();
+    const prev = this.sessionHlsCursor.get(sessionId);
+    // 若距离上次请求不到 30s 且不是大幅回跳，则保持较前的游标
+    const nextIndex =
+      prev &&
+      now - prev.touchedAt < 30_000 &&
+      prev.index > index &&
+      prev.index - index <= 8
+        ? prev.index
+        : index;
+    this.sessionHlsCursor.set(sessionId, { index: nextIndex, touchedAt: now });
+  }
+
+  /**
+   * 后台滑动窗口预转码：
+   * 始终尝试在当前播放游标前方保持 `prefetchSegments`（默认 12 片 = 72s）已转码缓存，
+   * 满窗后自动停手不白烧 CPU；有新播放推进再续上。
+   */
+  private schedulePrefetch(session: PlaybackSession, probed: ProbedMedia) {
+    const windowSize = transcodeConfig.prefetchSegments;
+    if (windowSize <= 0) return;
+    if (this.prefetchQueuedSessions.has(session.id)) return;
+    if (!session.local_path || !this.isFilePath(session.local_path)) return;
+
+    const cursor = this.sessionHlsCursor.get(session.id);
+    if (!cursor) return;
+    // 会话超过 90s 无任何客户端拉流则停止预转码，避免空房空烧 CPU
+    if (Date.now() - cursor.touchedAt > 90_000) return;
+
+    const duration = probed.durationSec || 0;
+    const seg = transcodeConfig.segmentSeconds;
+    const total = Math.ceil(duration / seg);
+    if (total <= 0) return;
+
+    const downloaded = this.downloadedSeconds(session, duration);
+    const segDir = this.transcoder.segmentDir(session.id);
+    const windowEnd = Math.min(total - 1, cursor.index + windowSize);
+
+    let nextMissing = -1;
+    for (let idx = cursor.index; idx <= windowEnd; idx++) {
+      if (session.status !== 'ready' && downloaded + 1 < idx * seg) break;
+      const p = join(segDir, `${idx}.ts`);
+      if (!this.isFilePath(p) && !this.segmentTasks.has(p)) {
+        nextMissing = idx;
+        break;
+      }
+    }
+    if (nextMissing < 0) return;
+
+    const remainInWindow = windowEnd - nextMissing + 1;
+    const batchSize = Math.min(transcodeConfig.batchSegments, remainInWindow);
+    const batch = this.enqueueBatchTranscode(
+      session,
+      probed,
+      nextMissing,
+      batchSize,
+      'prefetch',
+    );
+    if (!batch) return;
+
+    this.prefetchQueuedSessions.add(session.id);
+    void batch.batchDone
+      .then((completed) => {
+        this.prefetchQueuedSessions.delete(session.id);
+        // 仅在本批次完整结束（非被高优抢占中止/失败）时续填前瞻窗口
+        if (completed) {
+          setImmediate(() => this.schedulePrefetch(session, probed));
+        }
+      })
+      .catch(() => {
+        this.prefetchQueuedSessions.delete(session.id);
+      });
+  }
+
+  /** 高优客户端请求到来时，抢占中止不涵盖该分片的后台预转码任务 */
+  private preemptUnrelatedPrefetch(segDir: string, targetIndex: number) {
+    if (this.activeTranscodes < transcodeConfig.concurrency) return;
+    for (const [controller, meta] of this.activePrefetchJobs.entries()) {
+      const coversTarget =
+        meta.segDir === segDir &&
+        targetIndex >= meta.startIndex &&
+        targetIndex <= meta.endIndex;
+      if (!coversTarget) {
+        controller.abort();
+        break;
+      }
     }
   }
 
@@ -604,19 +960,43 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     return Math.min(duration, (avail / size) * duration);
   }
 
-  /** 分片转码并发闸门：同时最多 2 个 ffmpeg，避免 seek 时把机器打满 */
-  private async runWithConcurrencyLimit<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.activeTranscodes >= 2) {
-      await new Promise<void>((resolve) => this.transcodeQueue.push(resolve));
+  /**
+   * 分片转码并发闸门（urgent 优先于 prefetch）：
+   * 并发数由 `transcodeConfig.concurrency` 控制（2 核机器默认 1，避免多线程争抢把单片拖慢）。
+   */
+  private async runWithConcurrencyLimit<T>(
+    fn: () => Promise<T>,
+    priority: 'urgent' | 'prefetch' = 'urgent',
+  ): Promise<T> {
+    const limit = Math.max(1, transcodeConfig.concurrency);
+    if (this.activeTranscodes >= limit) {
+      await new Promise<void>((resolve) => {
+        if (priority === 'urgent') this.urgentQueue.push(resolve);
+        else this.prefetchQueue.push(resolve);
+      });
     }
     this.activeTranscodes += 1;
     try {
       return await fn();
     } finally {
       this.activeTranscodes -= 1;
-      const next = this.transcodeQueue.shift();
+      const next = this.urgentQueue.shift() || this.prefetchQueue.shift();
       if (next) next();
     }
+  }
+
+  /** 分片高频请求下的轻量 refresh：ready 且文件已存在直接跳过，下载中按 1.5s 节流 */
+  private async refreshThrottled(session: PlaybackSession) {
+    if (session.status === 'ready' && this.isFilePath(session.local_path)) {
+      return session;
+    }
+    const now = Date.now();
+    const last = this.lastRefreshAt.get(session.id) || 0;
+    if (now - last < 1500 && session.local_path) {
+      return session;
+    }
+    this.lastRefreshAt.set(session.id, now);
+    return this.refreshOne(session);
   }
 
   /** mkv / HEVC 等：把已下载部分转成 fMP4（不依赖 Range，不支持 seek） */
@@ -1060,8 +1440,11 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    // 注意：ready 也要往下走 —— 显式刷新一次 local_path，
-    // 否则历史会话（曾把 content_path 目录写进 local_path）永远播不了。
+    // 已下完且本地普通文件已确认存在：跳过 qB HTTP 与 MySQL 写入（高频 HLS 分片请求热路径）；
+    // 仅当历史会话 local_path 缺失或指向目录时才往下自愈刷新。
+    if (session.status === 'ready' && this.isFilePath(session.local_path)) {
+      return session;
+    }
 
     const info = await this.qb.getTorrent(session.info_hash);
     if (!info) return session;

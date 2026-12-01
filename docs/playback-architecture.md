@@ -132,12 +132,16 @@ MINIO_PLAYBACK_PREFIX=playback
 ```env
 FFMPEG_PATH=ffmpeg
 FFPROBE_PATH=ffprobe
-PLAYBACK_TRANSCODE=true          # false = 完全关闭 mkv/HEVC 转封装
-PLAYBACK_VIDEO_ENCODER=auto      # auto | h264_videotoolbox | h264_nvenc | libx264
+PLAYBACK_TRANSCODE=true            # false = 完全关闭 mkv/HEVC 转封装
+PLAYBACK_VIDEO_ENCODER=auto        # auto | h264_videotoolbox | h264_nvenc | libx264
+PLAYBACK_TRANSCODE_PRESET=veryfast # libx264 预设（veryfast / superfast）
+PLAYBACK_TRANSCODE_CRF=23          # libx264 质量系数（18~30）
 PLAYBACK_TRANSCODE_MAX_BITRATE=6M
+PLAYBACK_TRANSCODE_MAX_HEIGHT=     # 留空自动：2 核以下 libx264 限高 720p，硬件/4核+ 原分辨率；设 0 强制原画
+PLAYBACK_TRANSCODE_CONCURRENCY=    # 留空自动：floor(cores/2)（2 核为 1，防双进程争抢 vCPU）
 ```
 
-### mkv / HEVC：HLS 分片按需转码
+### mkv / HEVC：HLS 批量分片转码 + 后台前瞻预转码
 
 为什么不是一条 fMP4 流：fragmented mp4 没有 moov 索引，`<video>` 的 `duration` 只能是
 「已经收到的部分」（实测停在 20 秒），进度条拖不动。
@@ -145,19 +149,27 @@ PLAYBACK_TRANSCODE_MAX_BITRATE=6M
 现在：
 
 - `GET /api/playback/sessions/:id/hls.m3u8?token=` **一次性返回全部 `#EXTINF` + `#EXT-X-ENDLIST`**，
-  播放器据此算出真实总时长（实测 24:00），进度条可以拖
-- `GET .../hls/:index.ts?token=` 首次请求时用 ffmpeg 精确 seek 转码 6 秒（`-ss` 在 `-i` 前），
-  之后直接读磁盘缓存；同一分片并发请求共享同一个转码任务
-- ⚠️ **分片必须保留原始时间戳**（`-copyts`）。每段都从 0 开始会让 hls.js 认为第二段时间戳
-  回退，表现出来就是「播到第一个分片末尾卡住」—— 检测不到任何报错，只有缓冲区停在 6.0
-- 并发上限 2 个 ffmpeg；缓存目录 `PLAYBACK_HLS_CACHE_DIR`（默认系统 tmp），
-  保留 `PLAYBACK_HLS_CACHE_TTL_HOURS`（默认 6 小时），每 30 分钟扫一次
+  播放器据此算出真实总时长（实测 24:00），进度条可以拖；同时立即在低优先级队列预热片头分片
+- `GET .../hls/:index.ts?token=` 命中磁盘缓存直接返回；未命中时以**单次 ffmpeg 批量切片**
+  （默认连续 5 片 = 30s，`-f hls -hls_flags temp_file -output_ts_offset` + `-force_key_frames`）
+  产出：`temp_file` 保证首片一完成（~2s）立刻对外返回，同进程无缝继续把后 4 片写入缓存，
+  省去逐片冷启与 HEVC 长 GOP 重复回溯解码；同一分片并发请求（多人同看）复用同一个任务
+- **后台滑动窗口预转码**：每次播放/命中分片时自动在低优先级队列保持前方 `PLAYBACK_HLS_PREFETCH_SEGMENTS`
+  （默认 12 片 = 72s）已转码缓存，满窗停手不白烧 CPU；高优客户端 seek 到未覆盖区间时立即抢占中止无关预转码（已落盘分片保留）
+- **2C2G 软解自适应**：2 核以下走 `libx264` 时默认限高 720p + 并发上限 1（精确配 `-threads`），
+  大幅降低 CPU 占空比（防云主机持续满载限频）并减少 ~40% 多人出流带宽；`ready` 会话的分片请求跳过 qB HTTP 与 MySQL 写入
+- **多端平滑同步**（`usePlaybackSync`）：观众端按本地收到状态的单调时钟差计算目标进度（彻底规避电脑时钟偏差导致每 8s 误 seek），
+  `1.0s~3.5s` 小偏差通过 `1.08x / 0.92x` 倍速无感追平，仅超 `3.5s` 或暂停对齐时硬 seek；hls.js 前向缓冲提升至 45s、开启 `startFragPrefetch` 并内置 fatal error 就地恢复
+- ⚠️ **分片必须保留连续时间戳**（批量路径 `-output_ts_offset`，单分片兜底 `-copyts`）。每段都从 0 开始会让 hls.js 认为第二段时间戳回退，表现出来就是「播到第一个分片末尾卡住」
+- 缓存目录 `PLAYBACK_HLS_CACHE_DIR`（默认系统 tmp），保留 `PLAYBACK_HLS_CACHE_TTL_HOURS`（默认 6 小时），每 30 分钟扫一次
 - 边下边播：请求到「尚未下载」的分片返回 503，hls.js 按 `fragLoadPolicy` 退避重试
 
 配置：
 
 ```env
 PLAYBACK_HLS_SEGMENT=6                 # 分片时长（秒）
+PLAYBACK_HLS_BATCH_SEGMENTS=5          # 单次批量转码分片数（默认 5 片 = 30s）
+PLAYBACK_HLS_PREFETCH_SEGMENTS=12      # 后台前瞻预转码窗口（默认 12 片 = 72s，0=关闭）
 PLAYBACK_HLS_CACHE_DIR=                # 默认 <tmp>/anime-chat-hls
 PLAYBACK_HLS_CACHE_TTL_HOURS=6
 ```

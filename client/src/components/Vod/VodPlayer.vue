@@ -116,6 +116,7 @@ import {
   type PlaybackSessionView,
 } from '@/api/playback'
 import { useVodStore } from '@/stores/modules/vod'
+import { usePlaybackSync } from '@/composables/usePlaybackSync'
 import AnimePlayer from '@/components/Player/AnimePlayer.vue'
 
 /**
@@ -250,8 +251,17 @@ watch(
 let lastHeartbeat = 0
 const HEARTBEAT_INTERVAL = 8000
 
+const { applyPlaybackState, checkRateReset } = usePlaybackSync({
+  isHost,
+  playbackState,
+  playerRef,
+})
+
 function onTimeUpdate(currentTime: number) {
-  if (!isHost.value) return
+  if (!isHost.value) {
+    checkRateReset(currentTime)
+    return
+  }
   const now = Date.now()
   if (now - lastHeartbeat < HEARTBEAT_INTERVAL) return
   lastHeartbeat = now
@@ -269,24 +279,6 @@ function onPause(currentTime: number) {
 function onSeek(currentTime: number) {
   if (isHost.value) vodStore.sendControl('seek', { position: currentTime })
 }
-
-// ── 成员跟随 ────────────────────────────────────────────────
-function applyPlaybackState() {
-  const ps = playbackState.value
-  const p = playerRef.value
-  if (!ps || !p || isHost.value) return
-  const art = p.getPlayer()
-  if (!art) return
-  const target =
-    !ps.paused && ps.server_time ? ps.position + (Date.now() - ps.server_time) / 1000 : ps.position
-  if (Math.abs(art.currentTime - target) > 1.5) p.seekTo(target)
-  p.setPaused(ps.paused)
-}
-
-watch(playbackState, () => {
-  if (isHost.value) return
-  applyPlaybackState()
-})
 
 // 会话确定后拉一次字幕轨（失败静默：没有字幕不影响播放）
 watch(

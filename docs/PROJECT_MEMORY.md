@@ -78,6 +78,11 @@
 
 > 保留**根因、解决方案与可复用教训**；已被后续迭代取代的中间过程已合并精简。
 
+### 2026-12-02 · 2C2G 多人点播 HLS 后半段卡顿定位与全链路流畅度优化
+- **线上日志根因定位（`ecs.e-c1m1.large` / 会话 `96236479`）**：4 人同看 1080p HEVC-10bit MKV 时，片源已 100% 落盘且带宽充裕（仅 1.5–2.5 Mbps、零 HTTP 报错），卡顿源于 1080p 软解逐片（6s）冷启转码在 2 核共享型实例持续满载约 8 分钟后从 ~4.5s/片退化至 7.5–8.9s/片（峰值 14s，低于 1.0x 实时速度），叠加无后台预转码、双并发 ffmpeg 线程争抢（load 4.84）、每片重复请求 qB + 写库、以及观众端 `Date.now() - server_time` 时钟偏差触发高频硬 seek。
+- **后端转码与调度优化**：`MediaTranscodeService` 新增 `transcodeSegmentBatch`（单次 ffmpeg `-f hls -hls_flags temp_file -output_ts_offset` 连续产出 5 片 = 30s，首片落盘即刻返回、省去逐片冷启与 HEVC 长 GOP 重复解码），2 核以下 `libx264` 自动限高 720p（`PLAYBACK_TRANSCODE_MAX_HEIGHT` 可覆盖）并按 `floor(cores/2)` 控并发与 `-threads`（实测 30s 切片耗时降至 ~11.9s = 2.4s/片，体积降 ~40%）；`PlaybackService` 接入 `urgent > prefetch` 两级调度、72s 滑动窗口后台预转码（支持高优 seek 抢占）与 `ready` 会话免 qB/写库快路径；`PlaybackController` 补齐分片流断开销毁。
+- **前端缓冲与平滑同步**：`AnimePlayer` 提升 hls.js 缓冲至 45s/90s、开启 `startFragPrefetch` 与 fatal error 就地恢复，避免重复 `play()`；新增 `usePlaybackSync` 供 `VodPlayer` / `PlayerPane` 共用，用本地接收时间戳消除跨端时钟偏差，`1.0s~3.5s` 偏差改用 `1.08x/0.92x` 倍速无感追平。
+
 ### 2026-12-01 · 搜源中文长标题分句降级与抽屉脏缓存修复
 - **中文长标题搜源失配与 `shortCore` 降级**：原 `buildSearchKeyword` 把中文标点清洗成空格后又 `replace(/\s+/g, '')` 拼回无标点整串（如 `你好，我是…` → `你好我是…`），导致带 `，` / `、` 的 MacCMS 站点 `LIKE '%...%'` 0 命中。改为按标点/季标记拆分后取最长中文分句；可达站点 0 命中且分句 ≥ 10 字时再以 `extractShortCoreKeyword`（末尾 5–6 字核心词）降级检索并用完整原标题过滤排序，防止混入无关番剧。
 - **前端抽屉脏缓存与改词重搜**：升级 `room-source-cache:v2:`，禁止将含 `error` 或 0 结果的搜索结果写入/读取 `sessionStorage` 与内存死缓存；`searchOneSource` 开启 `silentError` 并在行内给出友好错误提示，顶部新增关键词输入框支持「重搜 / 恢复默认」，修复 `openSearchDrawer` 残留「自动选源中…」状态；`vite.config.ts` 将 `localhost` 代理目标规范为 `127.0.0.1` 规避 macOS IPv6 `::1` 代理 500 风险。

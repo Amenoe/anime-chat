@@ -205,7 +205,15 @@ export class PlaybackController {
     res.setHeader('Content-Type', 'video/mp2t');
     res.setHeader('Content-Length', String(seg.size));
     res.setHeader('Cache-Control', 'private, max-age=3600');
-    createReadStream(seg.path).pipe(res);
+    const stream = createReadStream(seg.path);
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+      else res.end();
+    });
+    res.on('close', () => {
+      if (!stream.destroyed) stream.destroy();
+    });
+    stream.pipe(res);
   }
 
   /**

@@ -15,10 +15,23 @@ import {
   statSync,
   writeFileSync,
 } from 'fs';
-import { tmpdir } from 'os';
+import { cpus, tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { Readable } from 'stream';
 import { transcodeConfig } from '../core/config/config';
+
+export type BatchTranscodeOptions = {
+  filePath: string;
+  startIndex: number;
+  segmentCount: number;
+  startSec: number;
+  totalDurationSec: number;
+  segmentSec: number;
+  probed: ProbedMedia | null;
+  outDir: string;
+  onSegmentReady: (index: number, path: string) => void;
+  signal?: AbortSignal;
+};
 
 export type SubtitleTrack = {
   /** 全局 stream index，ffmpeg 用 `-map 0:<index>` 取 */
@@ -280,9 +293,44 @@ export class MediaTranscodeService {
     }
   }
 
+  /**
+   * 决定转码最大输出高度（像素；0 = 保持原分辨率）：
+   * - 显式配置了 `PLAYBACK_TRANSCODE_MAX_HEIGHT` 时以配置为准；
+   * - 未配置时，2 核及以下机器走软件 `libx264` 自动限高 720p（像素量降 2.25x，防止 2C2G 持续满载限频）；
+   * - 硬件编码器或 4 核及以上机器默认保持原分辨率。
+   */
+  resolveMaxHeight(
+    encoder = this.pickVideoEncoder(),
+    cpuCores = Math.max(1, cpus().length || 1),
+  ): number {
+    if (transcodeConfig.maxHeight !== null) {
+      return transcodeConfig.maxHeight;
+    }
+    if (encoder === 'libx264' && cpuCores <= 2) {
+      return 720;
+    }
+    return 0;
+  }
+
+  /** 按需限高缩放滤镜（只缩小不放大，保持偶数宽与 16:9 比例） */
+  buildScaleFilterArgs(
+    probed?: ProbedMedia | null,
+    encoder = this.pickVideoEncoder(),
+  ): string[] {
+    const maxH = this.resolveMaxHeight(encoder);
+    if (maxH <= 0) return [];
+    if (probed?.height && probed.height <= maxH) return [];
+    return ['-vf', `scale=-2:min(${maxH},ih):flags=fast_bilinear`];
+  }
+
+  /** 计算单个 ffmpeg 进程应使用的线程数，避免多进程多线程争抢 vCPU */
+  private resolveThreads(cpuCores = Math.max(1, cpus().length || 1)): number {
+    const concurrency = Math.max(1, transcodeConfig.concurrency);
+    return Math.max(1, Math.floor(cpuCores / concurrency));
+  }
+
   /** H.264 编码参数（硬件优先，回落 libx264） */
-  private videoEncodeArgs(): string[] {
-    const encoder = this.pickVideoEncoder();
+  private videoEncodeArgs(encoder = this.pickVideoEncoder()): string[] {
     if (encoder === 'h264_videotoolbox') {
       return [
         '-c:v',
@@ -323,28 +371,215 @@ export class MediaTranscodeService {
       '-preset',
       transcodeConfig.preset,
       '-crf',
-      '23',
+      String(transcodeConfig.crf),
       '-maxrate',
       transcodeConfig.maxBitrate,
       '-bufsize',
-      '12M',
+      '6M',
+      '-threads',
+      String(this.resolveThreads()),
       '-pix_fmt',
       'yuv420p',
     ];
   }
 
   /**
-   * 转码单个 HLS 分片到磁盘。
+   * 批量转码连续多个 HLS 分片（单次 ffmpeg + `-f hls -hls_flags temp_file`）。
+   *
+   * 相比「每 6s 冷启一次 ffmpeg」：
+   * - 省去 N-1 次进程启动、MKV 索引解析与 HEVC 长 GOP 回溯解码（2C2G 上实测提速 ~30%~40%）；
+   * - `-hls_flags temp_file` 让每片完成后原子落盘，通过 `onSegmentReady` 立刻释放等待中的首片 HTTP 请求，
+   *   其余分片在同一进程内顺滑继续写入缓存；
+   * - 支持 `AbortSignal`：高优 seek 请求到来时可中止低优后台预转码，已落盘的分片仍保留复用。
+   */
+  async transcodeSegmentBatch(opts: BatchTranscodeOptions): Promise<number[]> {
+    if (!this.checkAvailable()) {
+      throw new ServiceUnavailableException(
+        '服务器未安装 ffmpeg，无法播放 mkv/HEVC 资源，请换 mp4 源',
+      );
+    }
+    const {
+      filePath,
+      startIndex,
+      segmentCount,
+      startSec,
+      totalDurationSec,
+      segmentSec,
+      probed,
+      outDir,
+      onSegmentReady,
+      signal,
+    } = opts;
+
+    mkdirSync(outDir, { recursive: true });
+    const stagingDir = join(
+      outDir,
+      `.batch-${startIndex}-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 6)}`,
+    );
+    mkdirSync(stagingDir, { recursive: true });
+
+    const encoder = this.pickVideoEncoder();
+    const safeStart = Math.max(0, startSec);
+    const args: string[] = [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-ss',
+      String(safeStart),
+      '-i',
+      filePath,
+      '-t',
+      String(totalDurationSec),
+      '-map',
+      '0:v:0',
+      '-map',
+      '0:a:0?',
+      ...this.buildScaleFilterArgs(probed, encoder),
+      ...this.videoEncodeArgs(encoder),
+    ];
+
+    if (encoder === 'libx264') {
+      args.push('-sc_threshold', '0', '-x264-params', 'scenecut=0');
+    }
+    args.push(
+      '-force_key_frames',
+      `expr:gte(t,n_forced*${segmentSec})`,
+      '-c:a',
+      'aac',
+      '-b:a',
+      '128k',
+      '-ac',
+      '2',
+      '-output_ts_offset',
+      String(safeStart),
+      '-f',
+      'hls',
+      '-hls_time',
+      String(segmentSec),
+      '-hls_list_size',
+      '0',
+      '-hls_flags',
+      'temp_file',
+      '-start_number',
+      String(startIndex),
+      '-hls_segment_filename',
+      join(stagingDir, '%d.ts'),
+      join(stagingDir, 'index.m3u8'),
+    );
+
+    const emitted = new Set<number>();
+    const endExclusive = startIndex + segmentCount;
+
+    const flushReadySegments = () => {
+      let names: string[];
+      try {
+        names = readdirSync(stagingDir);
+      } catch {
+        return;
+      }
+      const readyIndices: number[] = [];
+      for (const name of names) {
+        // -hls_flags temp_file 写入期间为 .ts.tmp，仅正式改名为 <idx>.ts 后才视为完整
+        const m = /^(\d+)\.ts$/.exec(name);
+        if (!m) continue;
+        const idx = Number(m[1]);
+        if (idx < startIndex || idx >= endExclusive || emitted.has(idx)) {
+          continue;
+        }
+        readyIndices.push(idx);
+      }
+      readyIndices.sort((a, b) => a - b);
+      for (const idx of readyIndices) {
+        const staged = join(stagingDir, `${idx}.ts`);
+        const finalPath = join(outDir, `${idx}.ts`);
+        try {
+          if (existsSync(finalPath)) {
+            rmSync(staged, { force: true });
+          } else {
+            renameSync(staged, finalPath);
+          }
+          emitted.add(idx);
+          onSegmentReady(idx, finalPath);
+        } catch {
+          /* 若此刻正在竞争重命名，留待下轮扫描 */
+        }
+      }
+    };
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        if (signal?.aborted) {
+          reject(new Error('transcode batch aborted'));
+          return;
+        }
+
+        const ff = spawn(transcodeConfig.ffmpegPath, args, {
+          stdio: ['ignore', 'ignore', 'pipe'],
+        });
+        let err = '';
+        let aborted = false;
+
+        const pollTimer = setInterval(flushReadySegments, 120);
+        const cleanupListeners = () => {
+          clearInterval(pollTimer);
+          signal?.removeEventListener('abort', onAbort);
+        };
+
+        const onAbort = () => {
+          aborted = true;
+          flushReadySegments();
+          try {
+            if (!ff.killed) ff.kill('SIGKILL');
+          } catch {
+            /* ignore */
+          }
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+
+        ff.stderr.on('data', (chunk: Buffer) => {
+          err = (err + chunk.toString()).slice(-600);
+        });
+        ff.on('error', (e) => {
+          cleanupListeners();
+          flushReadySegments();
+          reject(e);
+        });
+        ff.on('exit', (code) => {
+          cleanupListeners();
+          flushReadySegments();
+          if (aborted) {
+            reject(new Error('transcode batch aborted'));
+          } else if (code === 0) {
+            resolve();
+          } else {
+            reject(new Error(`ffmpeg 批量转码失败 (${code}): ${err}`));
+          }
+        });
+      });
+
+      return Array.from(emitted).sort((a, b) => a - b);
+    } finally {
+      try {
+        rmSync(stagingDir, { recursive: true, force: true });
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  /**
+   * 转码单个 HLS 分片到磁盘（单分片直出 / 批量兜底路径）。
    *
    * `-ss` 放在 `-i` 前做**输入侧精确 seek**：每段都从指定时间点重新编码，
    * 段时长稳定在 `durationSec`，播放器按 EXTINF 拼接就不漂移。
-   * 代价是每段约 1s 的启动开销 —— 所以只给 mkv/HEVC 这类「本来就要转码」的资源用。
    */
   async transcodeSegment(
     filePath: string,
     startSec: number,
     durationSec: number,
-    _probed: ProbedMedia | null,
+    probed: ProbedMedia | null,
     outPath: string,
   ): Promise<void> {
     if (!this.checkAvailable()) {
@@ -354,6 +589,7 @@ export class MediaTranscodeService {
     }
     mkdirSync(dirname(outPath), { recursive: true });
     const tmp = `${outPath}.part`;
+    const encoder = this.pickVideoEncoder();
 
     const args = [
       '-hide_banner',
@@ -363,8 +599,7 @@ export class MediaTranscodeService {
       String(Math.max(0, startSec)),
       '-t',
       String(durationSec),
-      // 每段都从 0 开始计时 + 丢掉 seek 前的偏移：hls.js 会按 EXTINF 的
-      // 累计时间（frag.start）把分片放到正确位置，段间不能带绝对 PTS
+      // 保留原始时间戳：hls.js 依赖连续 PTS 拼接相邻分片，每段从 0 计时会在段尾卡住
       '-copyts',
       '-i',
       filePath,
@@ -372,11 +607,12 @@ export class MediaTranscodeService {
       '0:v:0',
       '-map',
       '0:a:0?',
-      ...this.videoEncodeArgs(),
+      ...this.buildScaleFilterArgs(probed, encoder),
+      ...this.videoEncodeArgs(encoder),
       '-c:a',
       'aac',
       '-b:a',
-      '160k',
+      '128k',
       '-ac',
       '2',
       '-avoid_negative_ts',
@@ -466,7 +702,8 @@ export class MediaTranscodeService {
       if (!m) {
         // 非标准块（NOTE/STYLE 等）：原样塞回去
         blocks.push({ start: timeLine, end: '', text: [] });
-        while (i < lines.length && lines[i].trim() !== '') blocks[blocks.length - 1].text.push(lines[i++]);
+        while (i < lines.length && lines[i].trim() !== '')
+          blocks[blocks.length - 1].text.push(lines[i++]);
         while (i < lines.length && lines[i].trim() === '') i++;
         continue;
       }
@@ -484,7 +721,9 @@ export class MediaTranscodeService {
     }
 
     const body = blocks.map((b) =>
-      b.end ? `${b.start} --> ${b.end}\n${b.text.join('\n')}` : `${b.start}\n${b.text.join('\n')}`,
+      b.end
+        ? `${b.start} --> ${b.end}\n${b.text.join('\n')}`
+        : `${b.start}\n${b.text.join('\n')}`,
     );
     return [head.join('\n'), ...body].join('\n\n') + '\n';
   }
