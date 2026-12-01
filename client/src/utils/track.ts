@@ -1,17 +1,8 @@
 import type { Directive } from 'vue'
 
 /**
- * 前端埋点。
- *
- * 设计取舍：
- * - **攒批上报**而不是一次点击一个请求。每次点击都发请求会把网络面板刷满、
- *   也让后端埋点接口的 QPS 跟着交互量线性上涨。
- * - **绝不阻断业务**：所有上报失败都吞掉。埋点丢一条可以接受，用户操作失败不可以。
- * - 关闭/切走页面时用 `fetch(keepalive)` 补发最后一批（见 `flushTrack(true)`）。
- *   不用 `sendBeacon` 是因为它无法带 `Authorization` 头，登录用户的事件会被记成匿名。
- * - **刻意不走 `common/request` 的 axios 实例**：那是业务请求层，会解包 `data` 信封、
- *   失败时弹 `ElNotification`、401 还会触发 token 刷新重试 —— 这三件事对埋点全是错的
- *   （用户不该因为埋点上报失败看到报错弹窗）。所以这里直接用 `fetch` 旁路。
+ * 前端埋点（攒批上报 + 失败静默，绝不阻断业务）。
+ * - 使用原生 `fetch(keepalive)` 而非业务 axios（避免报错弹窗/401 刷新），也不用 `sendBeacon`（无法带 Authorization 头）。
  */
 
 /** 一条埋点事件（字段与后端 TrackEventDto 对齐） */
@@ -189,22 +180,7 @@ type Cleanup = () => void
  */
 const cleanups = new WeakMap<HTMLElement, Cleanup>()
 
-/**
- * `v-track` —— 让埋点贴着模板写，不用在每个处理函数里手写 `track()`。
- *
- * ```
- * <el-button v-track="'ai.send'">发送</el-button>
- * <el-button v-track.once="'ai.send'">只上报一次</el-button>
- * <div v-track.view="'ai.welcome'">进入视口时上报曝光</div>
- * ```
- *
- * 修饰符：
- * - `.view` 曝光埋点（IntersectionObserver），默认 click
- * - `.once` 只上报一次
- *
- * 事件名建议单独传，`props` 里的值可以引用响应式数据 —— 指令在**触发时**才读
- * `binding.value`，所以拿到的是最新值。
- */
+/** `v-track` 指令：支持点击（默认）、`.view` 曝光、`.once` 单次；触发时读取 binding.value 以获取最新响应式值。 */
 export const vTrack: Directive<HTMLElement, TrackBinding> = {
   mounted(el, binding) {
     const cfg = normalize(binding.value)
@@ -240,14 +216,7 @@ export const vTrack: Directive<HTMLElement, TrackBinding> = {
       const latest = normalize(binding.value) ?? cfg
       track(latest.event, latest.props, latest.target)
     }
-    // ⚠️ 必须用**捕获阶段**注册，不能默认冒泡。
-    //
-    // 踩过的坑：chip 上同时有 `@click="onSuggest"` 与 `v-track`。冒泡阶段 Vue 的处理器先执行，
-    // 它把 `streaming` 置真触发重渲染；Vue 在**微任务**里刷新，而 DOM 规范允许微任务检查点
-    // 插在「每个监听器调用之间」—— 于是重渲染把元素卸载、`unmounted` 摘掉了我们的监听，
-    // 浏览器继续派发本次事件时已经没有它，**点击事件静默丢失**。
-    // 捕获阶段在目标处理器之前执行，天然免疫这个问题，语义上也更对：
-    // 「用户点了 X」应该在业务反应之前就记下来。
+    // 必须在捕获阶段注册：冒泡阶段若 Vue @click 微任务重渲染卸载节点，监听会被摘除导致埋点静默丢失。
     el.addEventListener('click', onClick, { capture: true, passive: true })
     cleanups.set(el, () => el.removeEventListener('click', onClick, { capture: true }))
   },

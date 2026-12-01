@@ -33,7 +33,7 @@
 | 改播放（流、边下边播、字幕） | `playback-architecture.md` | `COGNITION_SYNC.md` §5.2、`PROJECT_MEMORY.md` §4 |
 | 改 AI（对话、工具、RAG） | `AI.md` | `api-contract.md` §4、`../../anime-ai/AGENTS.md` |
 | 改管理端 | `admin-roadmap.md` | `api-contract.md` §7 |
-| 部署 / 排错 | `DEPLOYMENT.md` | `PROJECT_MEMORY.md` §6 |
+| 部署 / 排错 | `DEPLOYMENT.md` | `../scripts/deploy/README.md`、`../skills/deploy/SKILL.md` |
 | 提交 / 验证 | `COGNITION_SYNC.md` §8–§9 | `PROJECT_MEMORY.md` §5 |
 
 

@@ -826,16 +826,13 @@ import type { FormInstance, FormRules } from 'element-plus'
 const loginStore = useLoginStore()
 const isRoot = computed(() => loginStore.userInfo?.role === 'root')
 
+/** 与后端 `clampDays` 上限一致 */
 const DAY_OPTIONS = [7, 14, 30, 90]
-/** 与后端 `clampDays` 的上限一致 */
 const days = ref(14)
 const loading = ref(false)
 const errorMsg = ref('')
 
-/**
- * 分区。看板在前、用户管理在后 —— 默认停在看板，
- * 这样既有书签/习惯不变，也不会一进管理页就同时打统计与用户两套接口。
- */
+/** 管理分区（默认停在看板，避免首屏并发拉取其他分区接口） */
 type AdminTab = 'dashboard' | 'users' | 'ai-review' | 'track-events' | 'config'
 const activeTab = ref<AdminTab>('dashboard')
 /** 用户列表只在**首次**切到该分区时拉取（`el-tab-pane` 的 lazy 只管渲染，不管取数） */
@@ -988,7 +985,7 @@ async function searchConversations() {
     conversations.value = result.items
     conversationCursor.value = result.nextCursor
   } catch {
-    /* Axios interceptor reports request errors. */
+    /* 拦截器已提示 */
   } finally {
     reviewLoading.value = false
   }
@@ -1001,7 +998,7 @@ async function loadMoreConversations() {
     conversations.value.push(...result.items)
     conversationCursor.value = result.nextCursor
   } catch {
-    /* Axios interceptor reports request errors. */
+    /* 拦截器已提示 */
   } finally {
     reviewLoading.value = false
   }
@@ -1038,7 +1035,7 @@ async function searchTrackEvents() {
     trackEvents.value = result.items
     trackCursor.value = result.nextCursor
   } catch {
-    /* Axios interceptor reports request errors. */
+    /* 拦截器已提示 */
   } finally {
     trackLoading.value = false
   }
@@ -1051,7 +1048,7 @@ async function loadMoreTrackEvents() {
     trackEvents.value.push(...result.items)
     trackCursor.value = result.nextCursor
   } catch {
-    /* Axios interceptor reports request errors. */
+    /* 拦截器已提示 */
   } finally {
     trackLoading.value = false
   }
@@ -1489,7 +1486,7 @@ async function loadAudit() {
   try {
     auditLogs.value = (await getAdminAuditLogs(20)) || []
   } catch {
-    /* 同上：拦截器已提示 */
+    /* 拦截器已提示 */
   } finally {
     auditLoading.value = false
   }

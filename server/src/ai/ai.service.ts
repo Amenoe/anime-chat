@@ -39,27 +39,22 @@ export interface ConversationItem {
   message_count?: number;
 }
 
-/** SSE 事件名，与 anime-ai 的 SseEvent 一一对应 */
-/** 一个 AI 对话请求对应的事件名（前后端埋点共用这张表） */
+/** 一个 AI 对话请求对应的埋点事件名（前后端共用 track_event 表） */
 const EV_AI_CHAT = 'ai.chat';
 
 /**
- * 前端埋点事件名，用于「AI 使用率」这类**跨功能**指标。
- *
- * ⚠️ 与 `anime-chat` 的 `utils/track.ts` 调用处**一一对应**，改名要两端一起改，
- * 否则指标会静默变成 0（不会报错 —— SQL 里查不到事件名就是 0 行）。
+ * 跨功能指标依赖的前端埋点事件名（与 client/src/utils/track.ts 保持一致，
+ * 改名须两端同步，否则 SQL 查不到会静默算成 0）。
  */
 const EV_PAGE_VIEW = 'page.view';
-/** AI 回答里的番剧卡片被点开（跳详情页） */
 const EV_AI_CARD_CLICK = 'ai.card.click';
-/** 用户在搜索页提交了一次搜索 */
 const EV_SEARCH_SUBMIT = 'search.submit';
-/** 搜索页的结果被点开（跳详情页），与 AI 卡片点击对称 */
 const EV_SEARCH_RESULT_CLICK = 'search.result.click';
 
 /** 请求终态。client_abort 单列，避免用户中途离开被算成服务错误 */
 type AiEventStatus = 'ok' | 'error' | 'client_abort';
 
+/** SSE 事件名，与 anime-ai 的 SseEvent 一一对应 */
 const EV = {
   TEXT_DELTA: 'text-delta',
   TOOL_CALL: 'tool-call',
@@ -123,23 +118,12 @@ export class AiService {
     await this.conversationRepo.delete({ id: conversationId });
   }
 
-  // ── 用量统计（管理员看板用，见 docs 里的「后续管理员界面」）─────
+  // ── 用量统计（管理看板）────────────────────────────────────
 
-  /**
-   * 总览。
-   *
-   * `client_abort` 单列：用户中途关页面/点停止不该算进错误率，否则会冤枉服务质量。
-   *
-   * 数据来自通用埋点表 `track_event`（`event = 'ai.chat'`），数值属性存在 `props` JSON 里，
-   * 所以要用 `props->>'$.xxx'` 提取。可读性不如专用表，但换来「前后端埋点共用一张表」。
-   * 量级上来后应先加物化汇总表，而不是给通用表加业务列。
-   */
+  /** 全时段总览（client_abort 单列，不计入错误率） */
   async statsOverview() {
     const [row] = (await this.trackRepo.query(
-      // 每个 SUM 都要 COALESCE(...,0)：**零行时 SUM 返回 NULL 而不是 0**。
-      // `toNumbers()` 是故意跳过 null 的（它只负责「字符串→数字」，不负责补默认值），
-      // 漏包的话看板会拿到 null，与接口契约说的「数字」不符（本开发过程中实测到）。
-      // COUNT 天然返回 0，不需要包。
+      // SUM 零行时返回 NULL，须包 COALESCE(..., 0)（toNumbers 刻意跳过 null）
       `SELECT COUNT(*)                                                       AS total_requests,
               COALESCE(SUM(props->>'$.status' = 'ok'), 0)                    AS ok_requests,
               COALESCE(SUM(props->>'$.status' = 'error'), 0)                 AS error_requests,
@@ -202,20 +186,8 @@ export class AiService {
   }
 
   /**
-   * 工具使用分布。
-   *
-   * 按「组合」分组（`browse_anime` 与 `browse_anime, search_anime` 各算一组），
-   * 而不是拆成单个工具 —— MySQL 没有内置字符串拆分，为此拉全表到应用层聚合不划算。
-   * 组合视角本身也有信息量：能看出模型是否倾向一轮连调多个工具。
-   *
-   * ⚠️ `toolNames` 落库时是**JSON 数组**（`toolNames: [...toolNames]`，见 `finalize`），
-   * 所以 `props->>'$.toolNames'` 取出来是 `["browse_anime", "search_anime"]`
-   * 这种带方括号和引号的文本，**不是**逗号分隔的裸名字。
-   * 早先这里直接拿它分组，看板上工具名显示成了 `["browse_anime"]`（本开发过程中实测到）。
-   * 用 REPLACE 剥掉 JSON 语法即可；多层 REPLACE 比 JSON_TABLE + 聚合简单得多，
-   * 而工具名是固定标识符、不含方括号引号，不存在误伤。
-   * 保留数组写法是**故意的**：结构化的值将来能用 `JSON_CONTAINS` 做「谁调用过某工具」这类查询，
-   * 拍平成字符串就再也查不了了 —— 所以修的是读侧而不是写侧。
+   * 工具组合分布：props.toolNames 落库保持 JSON 数组（便于后续 JSON_CONTAINS 查询），
+   * 读侧用 REPLACE 剥离方括号与引号后再分组。
    */
   async statsTools(days = 14) {
     const safeDays = clampDays(days);
@@ -235,20 +207,12 @@ export class AiService {
     return toNumbers(rows, ['requests', 'calls']);
   }
 
-  /**
-   * 用量最高的用户，便于发现异常账号。
-   *
-   * LEFT JOIN `user` 带出 username/nickname：只给看板一串 UUID 是读不了的，
-   * 而「这个 UUID 是谁」就在隔壁表，没必要让前端再发一轮查询去拼。
-   * 用 LEFT JOIN 而不是 INNER：`user_id` 可为空（匿名埋点），
-   * INNER 会把这些行直接吞掉，排行总数就对不上了。
-   */
+  /** 用量最高的用户（必须 LEFT JOIN，避免匿名埋点行被 INNER 吞掉导致总数失真） */
   async statsTopUsers(days = 14, limit = 20) {
     const safeDays = clampDays(days);
     const safeLimit = clampLimit(limit, 20, 100);
     const rows = (await this.trackRepo.query(
-      // 注意 `+` 两侧都要各自 CAST：`props->>` 取出来是**字符串**，
-      // 不 CAST 的话 `+` 会做字符串拼接，SUM 出来的结果毫无意义（本开发过程中踩到 500）。
+      // props->> 提取值为字符串，相加前各自 CAST 为 UNSIGNED，避免隐式类型转换异常
       `SELECT t.user_id,
               u.username,
               u.nickname,
@@ -267,23 +231,9 @@ export class AiService {
   }
 
   /**
-   * AI 助手的**访问量 / 消耗 / 使用率** —— 看板的核心指标。
-   *
-   * 为什么单独一个接口而不是让前端拿 `/stats/tools`、`/stats/daily` 去拼：
-   * 「使用率」是**跨功能**口径（AI 对话次数 vs 手动搜索次数），
-   * 它依赖哪几个事件名、分母怎么取，是一个业务定义，只该有一处。
-   * 散在前端拼装的话，改一次口径要翻好几个组件。
-   *
-   * 口径说明（都是近 N 天、按 `create_time` 过滤）：
-   * - `ai_rate` = AI 对话次数 / (AI 对话次数 + 搜索提交次数)。
-   *   回答的是「用户找番时更倾向 AI 还是搜索」。**不含首页/详情页的浏览行为** ——
-   *   那些是「逛」不是「找」，混进来会让分母失真。
-   * - `card_click_rate` = AI 卡片点击次数 / AI 对话次数。
-   *   一轮对话可能返回多张卡，所以这个比值**可能大于 100%**，它衡量的是
-   *   「一次对话平均被点开几个推荐」，不是「多少比例的对话被点开了」。
-   * - 搜索侧对称地给出 `search_card_click_rate`，两者可直接对比。
-   *
-   * 分母为 0 时一律返回 0（而不是 NaN/null）—— 看板不做特殊分支。
+   * 看板核心指标（访问量 / 消耗 / 使用率），跨功能口径集中在此定义，分母为 0 统一返回 0：
+   * - ai_rate = ai.chat / (ai.chat + search.submit)
+   * - card_click_rate = ai.card.click / ai.chat（一轮多卡，允许 > 100%）
    */
   async statsEngagement(days = 14) {
     const safeDays = clampDays(days);
@@ -639,7 +589,7 @@ export class AiService {
     let completionTokens = 0;
     let finished = false;
 
-    // ── 遥测（写 ai_request_log 用）──────────────────────────
+    // ── 遥测（写入 track_event 的 ai.chat 事件）─────────────────
     const startedAt = Date.now();
     /** 首字延迟：比整轮耗时更贴近「体感快不快」 */
     let firstTokenMs: number | null = null;
@@ -726,10 +676,7 @@ export class AiService {
           if (!parsed) {
             continue;
           }
-          // **原样转发上游的事件块**。
-          // 曾在这里重新拼成 `event: ${name}\ndata:${data}`，结果网关多出一个空格，
-          // 与 anime-ai 直出的 `event:name` 不一致 —— 同一个协议出现两种线格式，
-          // 排查时要分别对照。透传原始块就不会有这种偏差。
+          // 原样透传上游 SSE 块，避免网关重拼导致协议线格式不一致
           if (!res.writableEnded) {
             res.write(`${block}\n\n`);
           }
@@ -863,8 +810,6 @@ function parseSseBlock(block: string): ParsedSse | null {
   }
   return { event, data, json };
 }
-
-/** 统计天数收敛到 1–90，避免把任意整数拼进 SQL 的 INTERVAL */
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object'

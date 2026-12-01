@@ -51,11 +51,8 @@ export type ChatMediaFile = {
 };
 
 /**
- * 聊天图片 / 语音的本地落盘存储。
- *
- * 不放 MinIO：本机 MinIO 端口不可达时聊天会整个不可用（实测 8.130.120.172:19000
- * 连不上）；聊天媒体是低频小文件，直接写 `server/uploads/chat` 更稳。
- * 文件名用 uuid，URL 公开只读（img/audio 标签带不了 Authorization），随机名不可枚举。
+ * 聊天图片 / 语音的本地落盘存储（server/uploads/chat）。
+ * 低频小文件直写本地磁盘，避免强依赖 MinIO；文件名使用随机 UUID 防止枚举（img/audio 公开只读）。
  */
 @Injectable()
 export class ChatMediaService implements OnModuleInit, OnModuleDestroy {

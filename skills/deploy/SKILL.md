@@ -11,7 +11,7 @@ description: >
 
 | 项 | 值 |
 | --- | --- |
-| 地址 | `http://8.130.120.172` |
+| 地址 | `https://www.rainmory.xyz`（另含 `anime.rainmory.xyz`，`http://8.130.120.172` 保留 80 排障） |
 | 机器 | 阿里云 2C2G，Alibaba Cloud Linux 3 / glibc 2.32 |
 | 代码目录 | `/www/wwwroot/anime-chat`（以服务器实际 `APP_DIR` 为准） |
 | 后端服务 | `systemctl status anime-chat-server`（以用户 `anime` 跑 `server/dist/main.js`） |
@@ -27,9 +27,9 @@ description: >
 git push origin main      # .github/workflows/ci-cd.yml 自动构建 + 部署
 ```
 
-流程：构建 → `scripts/deploy/deploy.sh` 打包 scp → `remote-deploy.sh` 备份 / 原子切换
-`dist` / 依赖变化才 install / 重启 / 健康检查失败回滚。备份在
-`/www/wwwroot/.anime-chat-deploy/releases`（保留 5 份）。
+流程：构建（前后端 + Jest 单测）→ `e2e` job（真实 MySQL 8.0 跑 `auth`/`admin`/`core` 三套 E2E）→ `scripts/deploy/deploy.sh` 打包 scp → `remote-deploy.sh` 备份 / 原子切换
+`dist` / 依赖变化才 install / 重启 / `GET /api/health` 失败自动回滚。备份在
+`/www/wwwroot/.anime-chat-deploy/releases`（保留 5 份）；线上 Nginx / Cloudflare Worker 配置见 `scripts/deploy/README.md`。
 
 ## 手工发布
 
@@ -43,7 +43,7 @@ DEPLOY_HOST=8.130.120.172 ./scripts/deploy/deploy.sh
 ```bash
 ls -1 /www/wwwroot/.anime-chat-deploy/releases/     # 最新在最下
 R=/www/wwwroot/.anime-chat-deploy/releases/<时间戳>-<commit>
-# 按 DEPLOYMENT.md §16 替换 dist 并重启
+# 按 DEPLOYMENT.md §11.3 替换 dist 并重启
 systemctl restart anime-chat-server
 ```
 
@@ -51,7 +51,8 @@ systemctl restart anime-chat-server
 
 ```bash
 systemctl is-active anime-chat-server
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/api/health   # 以实际路由为准
+curl -fsS http://127.0.0.1:3000/api/health      # 预期 200（status: "ok", database.ok: true）
+node /www/wwwroot/anime-chat/scripts/ops/health-check.mjs
 journalctl -u anime-chat-server -n 100 --no-pager
 ```
 

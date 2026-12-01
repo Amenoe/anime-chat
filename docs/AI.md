@@ -1,16 +1,13 @@
 # AI 系统（对话助手 + 语义检索）
 
-> 这是 AI 能力的**唯一工程入口**。合并了原 `ai-chat-tech-stack.md`（技术栈方案）、
-> `ai-rag-practice-roadmap.md`（RAG 路线与实验）、`danmaku-subtitle-rag-plan.md`（台词/弹幕规划）——
-> 那三份里的「待确认方案」「已完成的里程碑记录」已被实现取代，删掉以免读错。
+> AI 能力的**唯一工程入口**。
 >
 > - 接口契约（请求/响应字段、错误码）：[`api-contract.md`](./api-contract.md) §4
-> - 验证证据与踩坑过程（按日期）：[`PROJECT_MEMORY.md`](./PROJECT_MEMORY.md) §4
+> - 验证证据与踩坑记录（按日期）：[`PROJECT_MEMORY.md`](./PROJECT_MEMORY.md) §4
 > - 面试讲法（非工程文档，AI 助手不用读）：[`ai-interview-pitch.md`](./ai-interview-pitch.md)
-> - 本仓工作规则：[`anime-ai/AGENTS.md`](../../anime-ai/AGENTS.md)
+> - 服务仓级规则：[`anime-ai/AGENTS.md`](../../anime-ai/AGENTS.md)
 >
-> 状态：对话 MVP、RAG M2、系列级知识、AI 会话审阅均已上线（AI 侧 2026-10-23 收尾）。
-> 未做：台词 RAG、弹幕库、M6 Workflow。
+> 状态（截至 2026-11-29）：对话 MVP、5 工具、RAG（`hybrid`）、系列级知识（TMDB）、用户追番口味注入、AI 会话审阅及 `AI_CORPUS_META_TAGS_WEIGHT` / 24 条 v2 评测集均已落地（待连 Qdrant 重导重测）。未做：台词 RAG、弹幕库、M6 Workflow。
 
 ---
 
@@ -114,7 +111,7 @@ event:done          data:{"conversationId":"...","finishReason":"STOP","model":"
   `finishReason=SCOPE_REJECTED`、`model=null`、token 全 0。**不是 `error`**，
   因此看板错误率不会被污染。
 - 与系统提示词**分层**：守卫保守漏掉的（如「翻译一下命运石之门」）由提示词礼貌拒答。
-- 纯静态类、无 Spring 依赖；改词表先跑 `TopicScopeGuardTest`（71 项，不联网）。
+- 纯静态类、无 Spring 依赖；改词表先跑 `TopicScopeGuardTest`（纯函数、不联网）。
 
 ### 2.5 配额与成本
 
@@ -197,7 +194,7 @@ M3 的评估脚本**只调 `/internal/retrieve`**，不烧对话 token、不受�
 
 ### 3.5 评估
 
-- golden set **12 条 / 4 类**（作品名、概念/剧情、题材组合、同义桥接）。
+- golden set：M2/M3 基线为 **12 条 / 4 类**（作品名、概念/剧情、题材组合、同义桥接）；2026-11-28 已扩至 **24 条 v2**（待连 Qdrant 重跑新基线）。
   分类是因为平均值会掩盖问题：作品名查询几乎就是查表，会把总分拉高。
 - 指标：**Hit Rate@10**（找没找到）+ **MRR**（排得够不够靠前）；台词场景才需要时间点误差。
 - 脚本在 `anime-ai/eval/`：`run_eval.py`（检索）、`verify_ingest.py`（幂等/增量）、

@@ -56,7 +56,6 @@ const registerForm = ref({
   password: '',
 })
 
-//自定义校验规则
 const loginRules = {
   username: [
     { required: true, trigger: 'blur', message: '请输入您的账号' },

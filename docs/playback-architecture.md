@@ -181,12 +181,12 @@ PLAYBACK_HLS_CACHE_TTL_HOURS=6
   一开始每条都挂再切 `mode`，浏览器会把多条字幕轨都置成 `showing`（整屏叠字）
 - **字号可调**：原生 `<track>` 只能用 `video::cue` 改样式，而 `::cue` 读不到 CSS 变量，
   所以 `AnimePlayer` 动态维护一条 `style` 规则（`.anime-player__video::cue { font-size: X% }`），
-  提供 小 80% / 标准 100% / 大 130% / 超大 160%，选择存 `localStorage`，点播室与放映室共用。
+  提供 小 60% / 较小 80% / 标准 100% / 大 120%，选择存 `localStorage`，点播室与放映室共用。
   （字号调大后字幕仍贴底，鼠标悬停唤出控制栏时可能被盖住 —— 移开即恢复）
 
 ### ASS 特效字幕（未实现，方案留档）
 
-上图的描边/字体/定位是 ASS 的能力，VTT 表达不了，`ffmpeg -c:s webvtt` 那一步已经把样式丢了。
+描边/字体/定位是 ASS 的能力，VTT 表达不了，`ffmpeg -c:s webvtt` 那一步已经把样式丢了。
 真要还原，两条路：
 
 | | JASSUB（浏览器 libass WASM） | 服务端烧录（ffmpeg `ass` 滤镜） |
@@ -225,32 +225,7 @@ PLAYBACK_HLS_CACHE_TTL_HOURS=6
 
 ## （备选）Nest 与 qB 不同机
 
-已不作为主方案。若必须分开：共享盘 / 仅 MinIO 出流 / SSHFS 调试。
-
-### 历史：NAS 示意
-
-| 做法 | 说明 |
-|------|------|
-| SSHFS | `sshfs user@服务器:/path/to/downloads ./data/bt-downloads`，延迟大，仅调试 |
-| 只测 API | `GET /api/playback/health/qb` 验证登录；播放等 Nest 部署到同机再测 |
-| 下完走 MinIO | 完整下载后上传 MinIO，Nest 只代理 MinIO（不依赖共享盘） |
-
-### 方案 C：Nest 与 qB 同机（最简单）
-
-把 Nest 也部署到装 qB 的那台 ECS：
-
-```env
-QB_URL=http://127.0.0.1:8085
-QB_DOWNLOAD_PATH=/path/on/host/to/downloads   # 与容器 bind 一致
-```
-
-### 校验共享盘
-
-在 **Nest 机器**上：
-
-```bash
-# 应能看到 qB 下载产生的文件
-ls -la $QB_DOWNLOAD_PATH
-```
-
-在 qB WebUI 下完一个测试任务后，Nest 侧同一路径出现对应文件，即挂载成功。
+生产推荐 Nest 与 qB 同机部署（见上文）。若必须拆分：
+- **共享盘 / NFS**：两机挂载同一目录，在 Nest 侧用 `ls -la $QB_DOWNLOAD_PATH` 校验能直接看到 qB 落盘文件；
+- **仅 MinIO 出流**：开启 `PLAYBACK_UPLOAD_TO_MINIO=true`，完整下载后由 Nest 代理 MinIO；
+- **仅调试**：可用 `sshfs` 挂载远程下载目录（高延迟，不建议生产使用）。

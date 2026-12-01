@@ -473,13 +473,7 @@ function createPlayer(url: string) {
   })
 }
 
-/** 弹幕数据换集时整体替换（父组件拉到新弹幕后调用） */
-/**
- * 换集时热更新弹幕。
- *
- * 用插件的 load() 而不是重建播放器：重建会丢播放进度、并让观众端重新同步一次。
- * 插件内部会把游标重置到当前时间，不需要我们再算。
- */
+/** 换集时热更新弹幕（用插件 load() 而非重建播放器，避免丢进度与重新同步） */
 watch(
   () => props.danmaku,
   (items) => {
@@ -551,11 +545,6 @@ defineExpose({ seekTo, setPaused, getPlayer, clearHint })
 </script>
 
 <style scoped lang="less">
-/*
- * 弹幕样式必须是**全局**的：节点由 danmaku.ts 动态创建，拿不到 scoped 的 data-v 属性，
- * 写在 scoped 里会完全不生效（踩过）。
- */
-
 .anime-player {
   width: 100%;
   border-radius: 12px;

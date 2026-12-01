@@ -58,10 +58,8 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['update:modelValue'])
-//formItem的数据
 const formData = ref({ ...props.modelValue })
 
-//监听表单的改变，将值发送给父组件
 watch(
   formData,
   (newValue) => {

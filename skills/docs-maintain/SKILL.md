@@ -41,16 +41,26 @@ description: >
 ## 校验（改完必跑）
 
 ```bash
-# 1) 本地 Markdown 链接是否有效
+# 1) 本地 Markdown 链接是否有效（覆盖全部工程文档与技能）
 python3 - <<'PY'
 import re, pathlib
+files = [
+    pathlib.Path('AGENTS.md'),
+    pathlib.Path('anime-chat/README.md'),
+    *pathlib.Path('anime-chat/docs').glob('*.md'),
+    *pathlib.Path('anime-chat/client').glob('*.md'),
+    *pathlib.Path('anime-chat/server').glob('*.md'),
+    *pathlib.Path('anime-chat/skills').rglob('*.md'),
+    *pathlib.Path('anime-ai').glob('*.md'),
+]
 bad=[]
-for p in pathlib.Path('anime-chat/docs').glob('*.md'):
+for p in files:
+    if not p.exists(): continue
     for m in re.finditer(r'\[[^\]]*\]\(([^)]+)\)', p.read_text()):
         l=m.group(1).strip()
         if l.startswith(('http','#','mailto:')): continue
         t=(p.parent/l.split('#')[0]).resolve()
-        if not t.exists(): bad.append((p,l))
+        if not t.exists(): bad.append((str(p),l))
 print(bad or 'links ok')
 PY
 

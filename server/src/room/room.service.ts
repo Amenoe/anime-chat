@@ -45,14 +45,6 @@ export interface PublicRoomView {
   create_time: string;
 }
 
-/**
- * 点播室：**私人房间**。
- *
- * 与放映室的区别只有两点：不绑番剧（`anime_id = 0`，不会出现在详情页的房间里）、
- * 不进公开列表，靠邀请链接 `/vod/:seasonId` 进房。播放同步、聊天、房主转让都复用
- * 放映室那套 `group` + `playback:*` 机制。
- */
-
 @Injectable()
 export class RoomService {
   constructor(
@@ -66,7 +58,7 @@ export class RoomService {
     private readonly userRepository: Repository<User>,
   ) {}
 
-  /** 新建一个点播室（房主 = 创建者，房间 key 随机、只能靠邀请链接进） */
+  /** 新建私人点播室（anime_id=0、is_public=0，不进公开列表，凭邀请链接进入） */
   async createVodRoom(userId: string, name?: string): Promise<Group> {
     const group = this.groupRepository.create({
       season_id: generateSeasonId(),

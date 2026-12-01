@@ -1,11 +1,6 @@
 import request from '@/common/request'
 import type { ILogin, ILoginData, IRegister, IUserInfo } from './types'
 
-/**
- * 登录接口
- * @param data username,password
- * @returns Promise
- */
 export function login(data: ILogin) {
   return request.post<ILoginData>({
     url: '/auth/login',
@@ -21,10 +16,7 @@ export function refreshToken(refreshToken: string) {
   })
 }
 
-/**
- * 登出：让后端吊销该条 refreshToken，使其无法再换新 accessToken
- * @param refreshToken 当前设备的 refreshToken
- */
+/** 登出并吊销当前设备的 refreshToken */
 export function logout(refreshToken: string) {
   return request.post<{ revoked: boolean }>({
     url: '/auth/logout',
@@ -33,11 +25,6 @@ export function logout(refreshToken: string) {
   })
 }
 
-/**
- * 注册接口
- * @param data
- * @returns Promise
- */
 export function register(data: IRegister) {
   return request.post({
     url: '/user/register',
@@ -45,22 +32,12 @@ export function register(data: IRegister) {
   })
 }
 
-/**
- * GET 请求用户信息(查询单个用户)
- * @param userid
- * @returns Promise
- */
 export function getUserInfo(userid: string) {
   return request.get<IUserInfo>({
     url: `/user/${userid}`,
   })
 }
 
-/**
- * 更新用户数据接口
- * @param user
- * @returns
- */
 export function updateUserInfo(id: string, user: Partial<IUserInfo> & { password?: string }) {
   return request.patch<IUserInfo>({
     url: `/user/${id}`,
@@ -68,7 +45,6 @@ export function updateUserInfo(id: string, user: Partial<IUserInfo> & { password
   })
 }
 
-//更新用户在线状态
 export function updateUserStatus(id: string, status: number) {
   return request.patch({
     url: `/user/status/${id}`,

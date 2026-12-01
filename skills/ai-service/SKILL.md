@@ -24,9 +24,9 @@ mvn clean test             # 含 TopicScopeGuard 纯函数单测
 docker compose -f docker-compose.rag.yml up -d   # Qdrant
 ```
 
-## 改 SSE：三处同步
+## 改 SSE：四处同步
 
-1. 本文档对应的 `docs/AI.md` §2.2
+1. `docs/AI.md` §2.2 与 `docs/api-contract.md` §4
 2. `anime-ai/src/main/java/com/animeai/chat/SseEvent.java`
 3. `anime-chat/client` 的 SSE 解析器（`api/ai.ts` / `stores/modules/ai.ts`）
 
@@ -35,7 +35,7 @@ docker compose -f docker-compose.rag.yml up -d   # Qdrant
 
 ## 两个高频坑
 
-- **记忆窗口**：一次工具往返占 3 槽（user / ai(toolCall) / toolResult）。
+- **记忆窗口**：本轮 `user` 占 1 槽，每轮工具往返占 2 槽（`ai(toolCall)` + `toolResult`）。
   窗口 = `history.size() + 1 + 2 * MAX_TOOL_ROUNDS`，与 `maxToolCallingRoundTrips` 成对。
   写小了会出现「工具调用后模型重新打招呼」。
 - **话题守卫**：fail-open，拒答需要正面证据；拒答走正常 SSE（HTTP 200、

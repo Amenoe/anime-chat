@@ -7,10 +7,8 @@ import {
 } from '@/api/user-settings'
 
 /**
- * 弹幕偏好：登录后跟账号走（跨设备），未登录退回 localStorage（本机记住）。
- *
- * <h2>为什么不用 artplayer 自带的 storage</h2>
- * 那是 localStorage，换设备/换浏览器就丢 —— 而这里要的是「跟随账号」。
+ * 弹幕偏好：登录后同步到账号（跨设备），未登录退回 localStorage。
+ * 不用 artplayer 自带 storage，避免换设备/浏览器后丢失偏好。
  */
 
 const LOCAL_KEY = 'anime-chat:danmaku-settings'

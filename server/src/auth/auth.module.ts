@@ -14,7 +14,7 @@ import { RefreshTokenService } from './refresh-token.service';
 
 const jwtModule = JwtModule.register({
   secret: jwtConfig.secret,
-  signOptions: { expiresIn: jwtConfig.accessExpiresIn }, //accessToken 有效期
+  signOptions: { expiresIn: jwtConfig.accessExpiresIn },
 });
 
 @Module({

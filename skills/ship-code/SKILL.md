@@ -13,11 +13,11 @@ description: >
 
 ## 仓库路径
 
-| 仓 | 路径 | lint | type-check | build |
-|----|------|------|------------|-------|
-| 前端 | `anime-chat/client/` | `pnpm exec lint-staged`（或 `pnpm run eslint` + `pnpm run prettier`） | `pnpm type-check` | `pnpm run build-only` |
-| 后端 | `anime-chat/server/` | `pnpm run lint` | `pnpm exec tsc --noEmit -p tsconfig.build.json` | `pnpm run build` |
-| AI | `anime-ai/` | — | `mvn clean compile` | `mvn -B package -DskipTests` |
+| 仓 | 路径 | lint | type-check / test | build |
+|----|------|------|-------------------|-------|
+| 前端 | `anime-chat/client/` | `pnpm exec lint-staged`（或 `pnpm lint`） | `pnpm type-check` | `pnpm build`（或 `pnpm build-only`） |
+| 后端 | `anime-chat/server/` | `pnpm run lint` | `pnpm exec tsc --noEmit -p tsconfig.build.json && CI=true pnpm test` | `pnpm run build` |
+| AI | `anime-ai/` | — | `mvn -q -B clean compile && mvn test` | `mvn -B package -DskipTests` |
 
 ## 顺序
 
@@ -32,7 +32,6 @@ description: >
 
 ## 本地约束
 
-- 不擅自 `git restore` 用户删除的 images 等（见 memory `feedback-no-auto-restore`）
-- 前端 `pnpm build` 若因 commitizen 配置失败，用 `type-check` + `build-only`
+- 不擅自 `git restore` 用户主动删除或修改的文件
 - **anime-chat 是单仓**：`client/`、`server/`、`docs/` 一条 commit、一次 push；`anime-ai` 单独一条
 - 前端 husky：`chmod +x .husky/pre-commit .husky/commit-msg`；lint-staged 只处理暂存文件（`eslint --fix` / `prettier --write`，勿写死整仓 glob）

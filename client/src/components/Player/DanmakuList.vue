@@ -10,16 +10,7 @@
     <p v-if="!items.length" class="danmaku-list__empty">本集暂无弹幕</p>
 
     <div v-else ref="scrollRef" class="danmaku-list" @scroll.passive="onScroll">
-      <!--
-        虚拟列表：只渲染可视区域内的行。
-        单集实测可达 3213 条，全量渲染会明显卡顿 —— 而弹幕行高固定，
-        「scrollTop ÷ 行高」就能算出窗口，不需要引入虚拟滚动库。
-      -->
-      <!--
-        虚拟列表：上下用占位 div 撑出滚动高度，中间只渲染可视区域。
-        占位与行数据全程留在文档流内（不用 absolute + translateY），
-        这样 scrollHeight 恒等于「总条数 × 行高」，不依赖重排时机。
-      -->
+      <!-- 虚拟列表：行高固定，用上下占位 div 撑起真实 scrollHeight，只渲染可视区 -->
       <div :style="{ height: `${offsetY}px` }" />
       <div v-for="row in visibleRows" :key="row.key" class="danmaku-list__row">
         <span class="danmaku-list__time">{{ row.timeLabel }}</span>

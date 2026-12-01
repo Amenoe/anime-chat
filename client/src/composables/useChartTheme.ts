@@ -1,15 +1,8 @@
 import { computed, ref } from 'vue'
 
 /**
- * 图表配色 —— **从 CSS 变量实时读取**，而不是在 JS 里再抄一份色表。
- *
- * ECharts 画在 canvas 上读不到 CSS 变量，早期版本只好把颜色硬编码成暗色一套，
- * 结果亮色主题下坐标轴文字和网格线几乎看不见（图表背景是透明的，
- * 深浅两套色全糊在一起）。修法不是再抄一份亮色表 ——
- * 那样品牌色一改就要同步两处、必然漏 —— 而是运行时读令牌。
- *
- * 响应式的关键：`getComputedStyle` **本身不响应式**，所以 computed 里显式读一下
- * `themeVersion` 建立依赖。
+ * 图表配色：运行时从 CSS 变量读取（ECharts Canvas 无法直接消费 CSS 变量）。
+ * 监听 `<html data-theme>` 属性变化递增 `themeVersion`，确保任意路径切主题都能触发重绘。
  */
 function cssVar(name: string, fallback: string): string {
   if (typeof window === 'undefined') return fallback
@@ -22,17 +15,6 @@ function currentTheme(): 'dark' | 'light' {
   return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark'
 }
 
-/**
- * 主题版本号：`<html data-theme>` 一变就 +1。
- *
- * 为什么监听 DOM，而不是复用 `useTheme()` 的 `mode`：
- * CSS 令牌挂在 `[data-theme]` 选择器上，**DOM 才是唯一事实来源**。
- * 只听 `mode` ref 的话，任何绕过 `useTheme` 改属性的路径
- * （index.html 的首屏内联脚本、将来可能有的设置页、外部脚本）
- * 都会让图表停在旧配色上，而且**完全静默** ——
- * 实测过：直接改属性时亮色主色像素命中 0，旧暗色仍有 1307 个。
- * MutationObserver 让这里与 CSS 永远同步，代价只是一个模块级 observer。
- */
 const themeVersion = ref(0)
 if (typeof window !== 'undefined') {
   new MutationObserver(() => {
@@ -71,10 +53,7 @@ export function useChartTheme() {
       primary: cssVar('--primary-color', '#68c6bd'),
       warn: cssVar('--warning-color', 'rgba(240, 173, 78, 1)'),
       danger: cssVar('--el-color-danger', 'rgba(245, 108, 108, 1)'),
-      /*
-       * 第三个系列色没有设计令牌，只能硬编码两档。
-       * 亮色底上必须用更深的紫，否则和浅色背景的对比度不足（原亮色下就是这个问题）。
-       */
+      // 第三系列色无 CSS 令牌，亮色底用深紫保证对比度
       accent: isLight.value ? '#6b4fc7' : 'rgba(150, 130, 230, 1)',
       font: cssVar('--font-color', '#ffffff'),
       fontDim: cssVar('--font-unactive-color', 'rgba(255, 255, 255, 0.6)'),

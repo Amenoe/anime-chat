@@ -6,9 +6,6 @@ import { IStrategyOptions, Strategy } from 'passport-local';
 import { User } from 'src/user/entities/user.entity';
 import { Repository } from 'typeorm';
 
-/**
- * 本地验证策略
- */
 export class LocalStrategy extends PassportStrategy(Strategy) {
   constructor(
     @InjectRepository(User)

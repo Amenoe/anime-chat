@@ -69,17 +69,11 @@ export class UserService {
     }
   }
 
-  // findAll() 已删除：它支撑的 `GET /api/user` 是越权枚举接口（详见 user.controller.ts）。
-  // 管理端列表走 `AdminUserService.list()`（分页 + 关键词 + 字段白名单）。
-
-  /**
-   * 读取弹幕偏好。
-   *
-   * 没设置过返回空对象而不是 null：前端拿到 `{}` 就补默认值，
-   * 少一层「null 还是空对象」的分支判断。
-   */
+  /** 读取弹幕偏好；未设置时返回 `{}` 方便前端直接补默认值 */
   async getDanmakuSettings(userId: string) {
-    const user = await this.userRepository.findOne({ where: { user_id: userId } });
+    const user = await this.userRepository.findOne({
+      where: { user_id: userId },
+    });
     if (!user) {
       throw new HttpException('该用户不存在', HttpStatus.BAD_REQUEST);
     }
@@ -93,7 +87,9 @@ export class UserService {
    * 整体替换会让后一次把前一次的设置抹掉。
    */
   async updateDanmakuSettings(userId: string, dto: DanmakuSettingsDto) {
-    const user = await this.userRepository.findOne({ where: { user_id: userId } });
+    const user = await this.userRepository.findOne({
+      where: { user_id: userId },
+    });
     if (!user) {
       throw new HttpException('该用户不存在', HttpStatus.BAD_REQUEST);
     }

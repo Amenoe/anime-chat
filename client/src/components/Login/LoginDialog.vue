@@ -53,10 +53,8 @@ const loginForm = ref({
   password: '',
 })
 
-//自定义校验规则
 const loginRules = {
   username: [
-    //分别是：是否必须，提示信息，触发时机
     { required: true, trigger: 'blur', message: '请输入您的账号' },
     {
       pattern: /^[A-Za-z0-9]{3,10}$/,
@@ -68,7 +66,6 @@ const loginRules = {
 }
 
 const loggingIn = ref(false)
-// 登录事件
 const loginClick = () => {
   loginRef.value?.validate(async (valid) => {
     if (!valid || loggingIn.value) return
@@ -116,13 +113,11 @@ defineExpose({
     color: var(--font-color);
   }
 
-  // 登录框
   .login-form {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
 
-    //表单输入框
     .el-input {
       width: @input-width;
       height: @input-height;

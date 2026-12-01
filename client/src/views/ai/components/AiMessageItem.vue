@@ -20,19 +20,11 @@
           <span class="ai-msg__thinking-text">正在思考…</span>
         </div>
 
-        <!--
-          只展示**回答里真正推荐的那几部**（模型被要求带上 id），而不是工具的全部候选。
-          工具可能一次取回 20 条供模型按标签筛选，全铺出来会变成一堵卡片墙、
-          把文字回答挤出视口，而且与回答内容对不上 —— 实测踩到。超出的仍折起来。
-        -->
+        <!-- 仅展示回答中实际提及 id 的推荐卡片（超出 6 张折叠） -->
         <div v-if="recommendedCards.length" class="ai-msg__cards">
           <AiAnimeCard v-for="card in visibleCards" :key="card.id" :card="card" />
         </div>
 
-        <!--
-          失败原因要**写在对话下方**，而不是只把正文染红。
-          只变色的话用户既不知道发生了什么，也会误以为「这段内容本身是错的」。
-        -->
         <div v-if="message.error" class="ai-msg__error">
           <el-icon class="ai-msg__error-icon"><WarningFilled /></el-icon>
           <span>{{ message.error }}</span>

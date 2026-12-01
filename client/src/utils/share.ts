@@ -29,11 +29,8 @@ export function shareUrlOf(
 
 /**
  * 复制文本到剪贴板，返回是否成功。
- *
- * 不能只用 `navigator.clipboard`：它只在安全上下文可用（HTTPS 或 localhost），
- * 而线上是 `http://8.130.120.172`，非 localhost 的 http 页面里
- * `navigator.clipboard` 是 `undefined`，直接调用会抛 TypeError、连提示都没有
- * （2026-11-04 实测）。所以这里保留 `execCommand('copy')` 作为降级。
+ * 非安全上下文（非 HTTPS / 非 localhost 的 HTTP 页面）下 `navigator.clipboard` 为 undefined，
+ * 因此优先使用 Clipboard API，不可用或被拒时降级到 `execCommand('copy')`。
  */
 export async function copyText(text: string): Promise<boolean> {
   if (!text) return false

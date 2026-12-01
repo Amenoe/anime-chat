@@ -863,8 +863,7 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
         (res.headers['content-type'] as string) ||
         this.guessContentType(session.file_name || url);
 
-      // 源站把 m3u8 标成 octet-stream 时，嗅探首包会很麻烦；按 URL 已处理。
-      // 若误判为二进制但实际是 playlist，客户端会失败——looksLikeHls 覆盖常见路径。
+      // 源站把 m3u8 标成 octet-stream 时按 URL 识别，looksLikeHlsPlaylist 覆盖常见路径
 
       const contentLength = parseInt(
         String(res.headers['content-length'] || '0'),

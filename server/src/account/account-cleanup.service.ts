@@ -19,20 +19,12 @@ import { User } from 'src/user/entities/user.entity';
 const AVATAR_URL_MARKER = '/api/images/avatars/';
 
 /**
- * 账号数据清理（**唯一实现**）。
+ * 账号级联清理的唯一实现（用户自删与管理删号共用，避免双实现漂移留孤儿）。
  *
- * 存在的理由：「用户自删」与「管理员删号」是同一件事，必须有同一条路径。
- * 之前只有 `UserService.delete` 自己删 `user` 一行，于是留下 8 张表的孤儿数据 ——
- * 这种 bug 的根因不是「忘了写 DELETE」，而是**同一个语义有两份实现，必然漂移**。
- * 所以抽到这里，两边都调它。
- *
- * ⚠️ 三个**明确保留**的东西（不是遗漏，是想清楚了才不删）：
- * - `group` / `group_message`：房间是多人共享的上下文，删掉会毁掉其他成员的聊天记录。
- *   但**用户正主持的房间要先按放映室既有逻辑销毁**，否则房主指向一个不存在的用户。
- * - `track_event`：行为统计不属于个人数据删除范围。已删用户的行会自然退化成
- *   「user_id 指向不存在的用户」，`statsTopUsers` 的 LEFT JOIN 早已把它显示成「已注销」。
- * - MinIO 头像：**best-effort**，删失败只记日志不阻断 —— 账号已经删了，
- *   为了一张图让整个操作回滚没有意义。
+ * 明确保留的三类数据：
+ * - `group` / `group_message`：多人共享房间上下文（先销毁该用户正主持的房间）；
+ * - `track_event`：匿名/统计数据，已注销用户由 LEFT JOIN 展示；
+ * - MinIO 头像：事务外 best-effort 删除，失败仅记日志不阻断删号。
  */
 @Injectable()
 export class AccountCleanupService {

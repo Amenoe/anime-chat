@@ -4,19 +4,13 @@ import { createHash } from 'crypto';
 import { danmakuConfig } from 'src/core/config/config';
 
 /**
- * 弹幕来源：dandanplay 开放平台。
- *
- * <h2>为什么必须走服务端代理</h2>
- * 它的鉴权是 `base64(sha256(AppId + Timestamp + Path + AppSecret))`。
- * AppSecret 一旦下发到浏览器，任何人都能冒用我们的配额 —— 所以签名只在服务端做。
- *
- * <h2>两个踩过的细节</h2>
- * 1. **签名只覆盖 path，不含 query**。把 `?anime=xxx` 一起签会得到 403（实测）。
- * 2. **弹幕接口返回 302**，重定向到 CDN。axios 默认跟随，但这里显式开启，
- *    避免将来有人为了「看清状态码」关掉 followRedirects 而把 302 当成失败。
+ * dandanplay 弹幕服务端代理：
+ * - 签名 `base64(sha256(AppId + Timestamp + Path + AppSecret))` 仅在服务端执行，避免泄露 AppSecret；
+ * - 签名仅覆盖 path，不含 query（把 query 一起签会 403）；
+ * - 弹幕接口返回 302 重定向到 CDN，需保持自动跟随跳转。
  */
 
-/** 前端渲染需要的单条弹幕（已按 artplayer-plugin-danmuku 的字段命名） */
+/** 前端渲染需要的单条弹幕（前端 api/danmaku.ts 将 type 映射为插件的 mode） */
 export interface DanmakuItem {
   /** 出现时间（秒） */
   time: number;

@@ -145,38 +145,34 @@
 | 跨仓的概念命名 | 两端一起改，并更新本文 §5 |
 | 任务状态 / 踩坑 | `docs/PROJECT_MEMORY.md` 看板与修复记录 |
 
-## 8. 验证约定（无测试框架，靠手动）
+## 8. 验证约定
 
-两端都没有跑得起来的测试（后端 jest 已配置但 `src/` 下 0 个 spec）。因此：
+后端已接入 Jest 单元测试（9 套 40 用例）与 3 套真实 MySQL E2E 脚本，并纳入 CI 门禁；前端无单元测试框架，UI 改动须真实浏览器验证。
 
-**单仓两端与 `anime-ai` 改动后至少：**
-
-```bash
-# 前端
-pnpm type-check && pnpm build-only && pnpm lint
-# 后端
-pnpm exec tsc --noEmit -p tsconfig.build.json && pnpm run build && pnpm run lint
-```
-
-**后端还要真实启动**（tsc 查不出 DI 错误和路由缺失）：
+**改动后基础检查：**
 
 ```bash
-NODE_ENV=development node dist/main.js   # 看到 "Nest application successfully started" + 路由映射
+# 前端（client/）
+pnpm build && pnpm lint
+# 后端（server/）
+pnpm exec tsc --noEmit -p tsconfig.build.json && CI=true pnpm test && pnpm run build && pnpm run lint
 ```
 
-**鉴权类改动**必须打真实接口跑一遍全链路（注册 → 登录 → 业务接口 → 刷新 → 复用检测 →
-登出 → 改密 → 删号清理）。脚本已入库，改完直接跑：
+**后端真实启动**（`tsc` 查不出 DI 错误和路由缺失）：
 
 ```bash
-cd server && node scripts/auth-e2e.mjs    # 24 项断言，测试账号自动清理
+NODE_ENV=development node dist/main.js   # 确认出现 "Nest application successfully started" 与预期路由
 ```
 
-（本次双 token 落地即按此验收 24/24。此前这类脚本放在 `/tmp` 会随重启丢失，故入库。）
+**端到端脚本**（`server/` 目录下，需连接本地 MySQL 与已启动后端，测试数据自动清理）：
 
-**UI 类改动**需 headless Chrome 打真实页面（见 `PROJECT_MEMORY.md` 修复记录里的做法），
-不能只凭类型检查就认为功能可用。
+```bash
+pnpm run e2e:auth    # 双 token 鉴权与会话轮换/吊销（24 项断言）
+pnpm run e2e:admin   # 管理端权限、封禁、级联删号、配置热改（59 项断言）
+pnpm run e2e:core    # 放映大厅、追番闭环、聊天媒体、健康检查（20 项断言）
+```
 
-**注意**：验证服务别占用 3000/8012 上正在跑的开发进程；用独立端口或先确认端口空闲。
+**UI 类改动**需用 headless Chrome 真实渲染验收（如样式滚动、主题切换、交互状态），不能只凭类型检查收工。验证服务请避开 3000/8012 上正在运行的开发进程。
 
 ## 9. 提交约定（单仓）
 
