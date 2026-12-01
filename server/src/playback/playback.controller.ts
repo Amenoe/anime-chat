@@ -171,6 +171,7 @@ export class PlaybackController {
     @Req() req,
     @Param('id') id: string,
     @Query('token') token: string | undefined,
+    @Query('quality') quality: string | undefined,
     @Res() res: Response,
   ) {
     const accessToken =
@@ -182,6 +183,7 @@ export class PlaybackController {
       id,
       req.user.user_id,
       accessToken,
+      quality,
     );
     res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
     res.setHeader('Cache-Control', 'no-store');
@@ -194,6 +196,7 @@ export class PlaybackController {
     @Req() req,
     @Param('id') id: string,
     @Param('index') index: string,
+    @Query('quality') quality: string | undefined,
     @Res() res: Response,
   ) {
     const n = Number(String(index).replace(/\.ts$/i, ''));
@@ -201,6 +204,7 @@ export class PlaybackController {
       id,
       req.user.user_id,
       n,
+      quality,
     );
     res.setHeader('Content-Type', 'video/mp2t');
     res.setHeader('Content-Length', String(seg.size));

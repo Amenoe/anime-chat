@@ -68,12 +68,17 @@
         :url="playUrl"
         :title="title"
         :controlled="!isHost"
+        :paused="playbackState?.paused"
         :subtitles="subtitles"
+        :qualities="qualityOptions"
+        :quality="activeQuality"
+        :default-quality="defaultQuality"
         auto-retry
         @timeupdate="onTimeUpdate"
         @play="onPlay"
         @pause="onPause"
         @seek="onSeek"
+        @quality-change="onQualityChange"
       />
       <div v-else class="vod-player__placeholder">
         <template v-if="isHost">
@@ -117,6 +122,7 @@ import {
 } from '@/api/playback'
 import { useVodStore } from '@/stores/modules/vod'
 import { usePlaybackSync } from '@/composables/usePlaybackSync'
+import { useHlsQuality } from '@/composables/useHlsQuality'
 import AnimePlayer from '@/components/Player/AnimePlayer.vue'
 
 /**
@@ -190,11 +196,20 @@ function formatBytes(n: number) {
   return `${v.toFixed(i ? 1 : 0)} ${u[i]}`
 }
 
-/** 用**当前用户自己**的 token 生成播放地址（mkv/HEVC 走 HLS 分片） */
+const { qualityOptions, defaultQuality, activeQuality, setQuality } = useHlsQuality(session)
+
+/** 用**当前用户自己**的 token 生成播放地址（mkv/HEVC 走 HLS 分片，带上所选清晰度） */
 function urlFor(s: PlaybackSessionView) {
   return s.remuxRequired
-    ? buildHlsPlaylistUrl(s.id)
+    ? buildHlsPlaylistUrl(s.id, activeQuality.value)
     : buildPlaybackStreamUrl(s.id, { hls: s.playMode === 'hls' })
+}
+
+function onQualityChange(q: string) {
+  setQuality(q)
+  if (session.value?.remuxRequired && session.value.fileName && session.value.status !== 'failed') {
+    playUrl.value = urlFor(session.value)
+  }
 }
 
 function stopPoll() {

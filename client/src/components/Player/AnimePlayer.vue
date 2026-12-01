@@ -2,16 +2,34 @@
   <div class="anime-player" :class="{ 'anime-player--controlled': controlled }">
     <div ref="elRef" class="anime-player__el" />
     <p v-if="hint" class="anime-player__hint">{{ hint }}</p>
-    <div v-if="subtitles?.length" class="anime-player__subs">
-      <span class="anime-player__subs-label">字幕</span>
-      <el-select v-model="activeSub" size="small" class="anime-player__subs-select">
-        <el-option :value="-1" label="关闭" />
-        <el-option v-for="s in subtitles" :key="s.index" :value="s.index" :label="s.label" />
-      </el-select>
-      <span class="anime-player__subs-label">字号</span>
-      <el-select v-model="subScale" size="small" class="anime-player__subs-size">
-        <el-option v-for="o in subSizeOptions" :key="o.value" :value="o.value" :label="o.label" />
-      </el-select>
+    <div v-if="subtitles?.length || (qualities?.length ?? 0) > 1" class="anime-player__subs">
+      <template v-if="(qualities?.length ?? 0) > 1">
+        <span class="anime-player__subs-label">清晰度</span>
+        <el-select
+          :model-value="quality"
+          size="small"
+          class="anime-player__subs-quality"
+          @update:model-value="onSelectQuality"
+        >
+          <el-option
+            v-for="q in qualities"
+            :key="q.key"
+            :value="q.key"
+            :label="q.key === defaultQuality ? `${q.label}（推荐）` : q.label"
+          />
+        </el-select>
+      </template>
+      <template v-if="subtitles?.length">
+        <span class="anime-player__subs-label">字幕</span>
+        <el-select v-model="activeSub" size="small" class="anime-player__subs-select">
+          <el-option :value="-1" label="关闭" />
+          <el-option v-for="s in subtitles" :key="s.index" :value="s.index" :label="s.label" />
+        </el-select>
+        <span class="anime-player__subs-label">字号</span>
+        <el-select v-model="subScale" size="small" class="anime-player__subs-size">
+          <el-option v-for="o in subSizeOptions" :key="o.value" :value="o.value" :label="o.label" />
+        </el-select>
+      </template>
     </div>
   </div>
 </template>
@@ -36,6 +54,12 @@ const props = defineProps<{
   danmaku?: Danmu[]
   /** 内嵌字幕轨（后端把 ASS/SRT 转成 VTT；`-1` 表示关闭） */
   subtitles?: Array<{ index: number; label: string; url: string }>
+  /** 转码 HLS 可选清晰度列表（长度 > 1 时显示清晰度切换下拉） */
+  qualities?: Array<{ key: string; label: string; height?: number }>
+  /** 当前选中的清晰度 key */
+  quality?: string
+  /** 服务端推荐的默认清晰度 key（用于标注「推荐」） */
+  defaultQuality?: string
   /**
    * 缓冲不足时自动重试（点播室用）。
    *
@@ -52,7 +76,12 @@ const emit = defineEmits<{
   pause: [currentTime: number]
   seek: [currentTime: number]
   error: []
+  'quality-change': [quality: string]
 }>()
+
+function onSelectQuality(val: string) {
+  if (val && val !== props.quality) emit('quality-change', val)
+}
 
 const elRef = ref<HTMLDivElement | null>(null)
 const hint = ref('')
@@ -94,6 +123,9 @@ let retryCount = 0
 let pendingSeek = 0
 let retryTimer: ReturnType<typeof setTimeout> | null = null
 const MAX_RETRY = 60
+/** 同会话清晰度无缝切换：记住切前播放态，并短暂抑制内部 seek/pause 广播给房间成员 */
+let resumePlayAfterSwitch = false
+let suppressSyncEmit = false
 /** 插件实例（art.plugins.artplayerPluginDanmuku），用于换集热更新弹幕 */
 interface DanmakuHandle {
   load: (items: Danmu[]) => void
@@ -421,6 +453,9 @@ function createPlayer(url: string) {
   // 手动触发首次播放（autoplay:false 避免暂停后缓冲自动续播）
   player.on('ready', () => {
     if (!player) return
+    const wasSwitching = suppressSyncEmit
+    const shouldResume = resumePlayAfterSwitch
+    resumePlayAfterSwitch = false
     if (pendingSeek > 0.5) {
       try {
         player.currentTime = pendingSeek
@@ -429,8 +464,16 @@ function createPlayer(url: string) {
       }
       pendingSeek = 0
     }
-    if (!props.controlled && !props.paused) {
-      player.play?.()
+    if (wasSwitching) {
+      setTimeout(() => {
+        suppressSyncEmit = false
+      }, 200)
+    }
+    if ((shouldResume || !props.controlled) && !props.paused) {
+      const r = player.play?.()
+      if (r && typeof (r as Promise<void>).catch === 'function') {
+        ;(r as Promise<void>).catch(() => {})
+      }
     }
   })
 
@@ -451,17 +494,17 @@ function createPlayer(url: string) {
       player.pause()
       return
     }
-    if (player) emit('play', player.currentTime)
+    if (player && !suppressSyncEmit) emit('play', player.currentTime)
   })
 
   // 用户一按下就解除暂停标记（说明见模块级 clearUserPaused）
   elRef.value?.addEventListener('pointerdown', clearUserPaused, true)
   player.on('pause', () => {
     userPaused = true
-    if (player) emit('pause', player.currentTime)
+    if (player && !suppressSyncEmit) emit('pause', player.currentTime)
   })
   player.on('seek', () => {
-    if (player) emit('seek', player.currentTime)
+    if (player && !suppressSyncEmit) emit('seek', player.currentTime)
   })
 
   // 字幕：把 <track> 挂到播放器自己的 video 上（换源重建播放器后会再挂一次）
@@ -547,16 +590,33 @@ function clearHint() {
   hint.value = ''
 }
 
+function isSameHlsPlaylist(a?: string | null, b?: string | null): boolean {
+  if (!a || !b) return false
+  const pa = a.split('?')[0]
+  const pb = b.split('?')[0]
+  return pa === pb && /\/hls\.m3u8$/i.test(pa)
+}
+
 watch(
   () => props.url,
-  (u) => {
+  (u, prevU) => {
     hint.value = ''
     retryCount = 0
-    pendingSeek = 0
     if (retryTimer) {
       clearTimeout(retryTimer)
       retryTimer = null
     }
+    if (u && isSameHlsPlaylist(prevU, u)) {
+      // 同会话切换清晰度：保留当前播放进度与播放状态，不向房间误广播 pause/seek
+      pendingSeek = Math.max(pendingSeek, player?.currentTime || 0)
+      resumePlayAfterSwitch = player ? !player.video.paused : !props.paused
+      suppressSyncEmit = true
+      createPlayer(u)
+      return
+    }
+    pendingSeek = 0
+    resumePlayAfterSwitch = false
+    suppressSyncEmit = false
     if (u) createPlayer(u)
     else destroy()
   },
@@ -600,6 +660,7 @@ defineExpose({ seekTo, setPaused, setPlaybackRate, getPlaybackRate, getPlayer, c
 
   &__subs {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     padding: 6px 12px;
@@ -609,6 +670,10 @@ defineExpose({ seekTo, setPaused, setPlaybackRate, getPlaybackRate, getPlayer, c
     &-label {
       font-size: 12px;
       color: var(--font-unactive-color);
+    }
+
+    &-quality {
+      width: 148px;
     }
 
     &-select {

@@ -9,6 +9,14 @@ export type PlaybackStatus =
   | 'ready'
   | 'failed'
 
+export type TranscodeQuality = 'source' | '720p' | '480p'
+
+export type TranscodeQualityOption = {
+  key: TranscodeQuality
+  label: string
+  height: number
+}
+
 export type PlaybackSessionView = {
   id: string
   status: PlaybackStatus
@@ -25,6 +33,10 @@ export type PlaybackSessionView = {
   playMode: 'progressive' | 'stream' | 'hls'
   /** true = mkv/HEVC 等，需要服务端 ffmpeg 转封装后再播 */
   remuxRequired?: boolean
+  /** 转码播放时可选清晰度列表（原画 / 720p / 480p） */
+  transcodeQualities?: TranscodeQualityOption[]
+  /** 服务端推荐默认清晰度 */
+  defaultQuality?: TranscodeQuality
 }
 
 export type CreatePlaybackBody = {
@@ -154,11 +166,12 @@ export function buildSubtitleUrl(sessionId: string, trackIndex: number) {
  * 与 `stream` 的区别：m3u8 里带全部 EXTINF + ENDLIST，播放器能算出**真实总时长**
  * 并支持拖动进度（拖动时只请求对应分片，服务端按需转码）。
  */
-export function buildHlsPlaylistUrl(sessionId: string) {
+export function buildHlsPlaylistUrl(sessionId: string, quality?: TranscodeQuality) {
   const token = localCache.getCache('token') || ''
   const base = import.meta.env.VITE_BASE_API || '/api'
   const params = new URLSearchParams()
   if (token) params.set('token', token)
+  if (quality) params.set('quality', quality)
   const q = params.toString()
   return `${base}/playback/sessions/${sessionId}/hls.m3u8${q ? `?${q}` : ''}`
 }

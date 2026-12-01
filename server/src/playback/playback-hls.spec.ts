@@ -53,6 +53,55 @@ describe('HLS transcode & playback smoothness optimizations', () => {
       transcodeConfig.maxHeight = 0;
       expect(svc.buildScaleFilterArgs(probed1080, 'libx264')).toEqual([]);
     });
+
+    it('lets user quality choice override default cap and builds non-upscaling options', () => {
+      const svc = new MediaTranscodeService();
+      transcodeConfig.maxHeight = null;
+
+      const probed1080: ProbedMedia = {
+        formatName: 'matroska',
+        videoCodec: 'hevc',
+        audioCodec: 'aac',
+        width: 1920,
+        height: 1080,
+        durationSec: 1420,
+        subtitleTracks: [],
+      };
+      const probed720: ProbedMedia = {
+        ...probed1080,
+        width: 1280,
+        height: 720,
+      };
+
+      // 2 核默认推荐 720p，但用户显式选 source（原画）时不缩放
+      expect(svc.defaultQuality('libx264', 2)).toBe('720p');
+      expect(svc.defaultQuality('libx264', 4)).toBe('source');
+      expect(svc.normalizeQuality('source', 'libx264', 2)).toBe('source');
+      expect(svc.normalizeQuality('480p', 'libx264', 4)).toBe('480p');
+      expect(svc.normalizeQuality(undefined, 'libx264', 2)).toBe('720p');
+
+      expect(svc.buildScaleFilterArgs(probed1080, 'libx264', 'source')).toEqual(
+        [],
+      );
+      expect(svc.buildScaleFilterArgs(probed1080, 'libx264', '720p')).toEqual([
+        '-vf',
+        'scale=-2:min(720,ih):flags=fast_bilinear',
+      ]);
+      expect(svc.buildScaleFilterArgs(probed1080, 'libx264', '480p')).toEqual([
+        '-vf',
+        'scale=-2:min(480,ih):flags=fast_bilinear',
+      ]);
+
+      expect(svc.availableQualities(probed1080).map((q) => q.key)).toEqual([
+        'source',
+        '720p',
+        '480p',
+      ]);
+      expect(svc.availableQualities(probed720).map((q) => q.key)).toEqual([
+        'source',
+        '480p',
+      ]);
+    });
   });
 
   describe('PlaybackService batching, fast-path refresh, and urgent preemption', () => {
@@ -114,7 +163,16 @@ describe('HLS transcode & playback smoothness optimizations', () => {
       const transcoder = {
         checkAvailable: jest.fn().mockReturnValue(true),
         probe: jest.fn().mockReturnValue(probed),
-        segmentDir: jest.fn().mockReturnValue(segDir),
+        segmentDir: jest.fn((_id: string, quality?: string) =>
+          quality ? join(segDir, quality) : segDir,
+        ),
+        normalizeQuality: jest.fn((raw?: string) => raw || '720p'),
+        defaultQuality: jest.fn().mockReturnValue('720p'),
+        availableQualities: jest.fn().mockReturnValue([
+          { key: 'source', label: '原画 1080p', height: 1080 },
+          { key: '720p', label: '高清 720p', height: 720 },
+          { key: '480p', label: '流畅 480p', height: 480 },
+        ]),
         transcodeSegment: jest.fn(),
         transcodeSegmentBatch: jest.fn(),
         cleanupSegmentCache: jest.fn(),
@@ -136,18 +194,35 @@ describe('HLS transcode & playback smoothness optimizations', () => {
     it('skips qB HTTP and DB writes on getHlsSegment when session is ready and file exists', async () => {
       transcodeConfig.prefetchSegments = 0;
       const { svc, qb, sessionRepo } = createService();
-      const cachedPath = join(segDir, '3.ts');
+      const qDir = join(segDir, 'source');
+      const cachedPath = join(qDir, '3.ts');
       rmSync(segDir, { recursive: true, force: true });
       const { mkdirSync } = await import('fs');
-      mkdirSync(segDir, { recursive: true });
+      mkdirSync(qDir, { recursive: true });
       writeFileSync(cachedPath, Buffer.alloc(2048, 7));
 
-      const res = await svc.getHlsSegment('sess-1', 'u1', 3);
+      const res = await svc.getHlsSegment('sess-1', 'u1', 3, 'source');
 
       expect(res.path).toBe(cachedPath);
       expect(res.size).toBe(2048);
       expect(qb.getTorrent).not.toHaveBeenCalled();
       expect(sessionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('isolates segment cache and playlist query by selected quality', async () => {
+      transcodeConfig.prefetchSegments = 0;
+      const { svc } = createService();
+
+      const m3u8Source = await svc.getHlsPlaylist(
+        'sess-1',
+        'u1',
+        'tok',
+        'source',
+      );
+      const m3u8Low = await svc.getHlsPlaylist('sess-1', 'u1', 'tok', '480p');
+
+      expect(m3u8Source).toContain('/hls/0.ts?token=tok&quality=source');
+      expect(m3u8Low).toContain('/hls/0.ts?token=tok&quality=480p');
     });
 
     it('caps batch count at cached segments, total end, and undownloaded frontier', async () => {
@@ -183,6 +258,7 @@ describe('HLS transcode & playback smoothness optimizations', () => {
 
       let finishBatch!: () => void;
       const batchMock = jest.fn(async (opts: any) => {
+        mkdirSync(opts.outDir, { recursive: true });
         const p0 = join(opts.outDir, `${opts.startIndex}.ts`);
         writeFileSync(p0, Buffer.alloc(1111));
         opts.onSegmentReady(opts.startIndex, p0);
@@ -244,6 +320,7 @@ describe('HLS transcode & playback smoothness optimizations', () => {
           return [];
         }
         // 高优 seek 分片 15
+        mkdirSync(opts.outDir, { recursive: true });
         const p15 = join(opts.outDir, `${opts.startIndex}.ts`);
         writeFileSync(p15, Buffer.alloc(4444));
         opts.onSegmentReady(opts.startIndex, p15);

@@ -13,12 +13,23 @@ import {
   renameSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'fs';
 import { cpus, tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { Readable } from 'stream';
 import { transcodeConfig } from '../core/config/config';
+
+/** 支持手动切换的 HLS 转码清晰度档位 */
+export type TranscodeQuality = 'source' | '720p' | '480p';
+
+export type TranscodeQualityOption = {
+  key: TranscodeQuality;
+  label: string;
+  /** 目标高度（0 表示保持片源原始分辨率） */
+  height: number;
+};
 
 export type BatchTranscodeOptions = {
   filePath: string;
@@ -29,6 +40,7 @@ export type BatchTranscodeOptions = {
   segmentSec: number;
   probed: ProbedMedia | null;
   outDir: string;
+  quality?: TranscodeQuality;
   onSegmentReady: (index: number, path: string) => void;
   signal?: AbortSignal;
 };
@@ -293,10 +305,78 @@ export class MediaTranscodeService {
     }
   }
 
+  /** 归一化清晰度参数；未传或非法时回退服务器默认档位 */
+  normalizeQuality(
+    raw?: string | null,
+    encoder = this.pickVideoEncoder(),
+    cpuCores = Math.max(1, cpus().length || 1),
+  ): TranscodeQuality {
+    const v = String(raw || '')
+      .trim()
+      .toLowerCase();
+    if (v === 'source' || v === 'original' || v === '1080p') return 'source';
+    if (v === '720p' || v === '720') return '720p';
+    if (v === '480p' || v === '480') return '480p';
+    return this.defaultQuality(encoder, cpuCores);
+  }
+
   /**
-   * 决定转码最大输出高度（像素；0 = 保持原分辨率）：
+   * 默认推荐清晰度：
+   * - 显式配了 `PLAYBACK_TRANSCODE_MAX_HEIGHT=0` 时默认 `source`（原画）；
+   * - 2 核以下软解默认推荐 `720p`（用户仍可随时手动切回原画或 480p）；
+   * - 硬件编码器或 4 核以上默认 `source`。
+   */
+  defaultQuality(
+    encoder = this.pickVideoEncoder(),
+    cpuCores = Math.max(1, cpus().length || 1),
+  ): TranscodeQuality {
+    const h = this.resolveMaxHeight(encoder, cpuCores);
+    if (h > 0 && h <= 480) return '480p';
+    if (h > 0 && h <= 720) return '720p';
+    return 'source';
+  }
+
+  /** 根据片源分辨率生成可选清晰度列表（只提供原画与低于原画的档位，不放大） */
+  availableQualities(probed?: ProbedMedia | null): TranscodeQualityOption[] {
+    const srcH = probed?.height || 0;
+    const list: TranscodeQualityOption[] = [
+      {
+        key: 'source',
+        label: srcH > 0 ? `原画 ${srcH}p` : '原画',
+        height: srcH,
+      },
+    ];
+    if (!srcH || srcH > 720) {
+      list.push({ key: '720p', label: '高清 720p', height: 720 });
+    }
+    if (!srcH || srcH > 480) {
+      list.push({ key: '480p', label: '流畅 480p', height: 480 });
+    }
+    return list;
+  }
+
+  /** 清晰度档位对应的目标最大高度（0 = 保持原分辨率） */
+  qualityToMaxHeight(
+    quality?: TranscodeQuality,
+    encoder = this.pickVideoEncoder(),
+    cpuCores = Math.max(1, cpus().length || 1),
+  ): number {
+    if (quality === 'source') return 0;
+    if (quality === '720p') return 720;
+    if (quality === '480p') return 480;
+    return this.resolveMaxHeight(encoder, cpuCores);
+  }
+
+  /** 清晰度档位对应的码率上限（480p 额外压低码率进一步降带宽，原画与 720p 尊重环境上限） */
+  private resolveMaxBitrate(quality?: TranscodeQuality): string {
+    if (quality === '480p') return '1200k';
+    return transcodeConfig.maxBitrate;
+  }
+
+  /**
+   * 决定默认转码最大输出高度（像素；0 = 保持原分辨率）：
    * - 显式配置了 `PLAYBACK_TRANSCODE_MAX_HEIGHT` 时以配置为准；
-   * - 未配置时，2 核及以下机器走软件 `libx264` 自动限高 720p（像素量降 2.25x，防止 2C2G 持续满载限频）；
+   * - 未配置时，2 核及以下机器走软件 `libx264` 自动推荐 720p（像素量降 2.25x，防 2C2G 持续满载限频）；
    * - 硬件编码器或 4 核及以上机器默认保持原分辨率。
    */
   resolveMaxHeight(
@@ -316,8 +396,9 @@ export class MediaTranscodeService {
   buildScaleFilterArgs(
     probed?: ProbedMedia | null,
     encoder = this.pickVideoEncoder(),
+    quality?: TranscodeQuality,
   ): string[] {
-    const maxH = this.resolveMaxHeight(encoder);
+    const maxH = this.qualityToMaxHeight(quality, encoder);
     if (maxH <= 0) return [];
     if (probed?.height && probed.height <= maxH) return [];
     return ['-vf', `scale=-2:min(${maxH},ih):flags=fast_bilinear`];
@@ -330,7 +411,11 @@ export class MediaTranscodeService {
   }
 
   /** H.264 编码参数（硬件优先，回落 libx264） */
-  private videoEncodeArgs(encoder = this.pickVideoEncoder()): string[] {
+  private videoEncodeArgs(
+    encoder = this.pickVideoEncoder(),
+    quality?: TranscodeQuality,
+  ): string[] {
+    const bitrate = this.resolveMaxBitrate(quality);
     if (encoder === 'h264_videotoolbox') {
       return [
         '-c:v',
@@ -338,7 +423,7 @@ export class MediaTranscodeService {
         '-allow_sw',
         '1',
         '-b:v',
-        transcodeConfig.maxBitrate,
+        bitrate,
         '-pix_fmt',
         'yuv420p',
       ];
@@ -350,20 +435,13 @@ export class MediaTranscodeService {
         '-preset',
         'p4',
         '-b:v',
-        transcodeConfig.maxBitrate,
+        bitrate,
         '-pix_fmt',
         'yuv420p',
       ];
     }
     if (encoder === 'h264_qsv') {
-      return [
-        '-c:v',
-        encoder,
-        '-b:v',
-        transcodeConfig.maxBitrate,
-        '-pix_fmt',
-        'yuv420p',
-      ];
+      return ['-c:v', encoder, '-b:v', bitrate, '-pix_fmt', 'yuv420p'];
     }
     return [
       '-c:v',
@@ -373,9 +451,9 @@ export class MediaTranscodeService {
       '-crf',
       String(transcodeConfig.crf),
       '-maxrate',
-      transcodeConfig.maxBitrate,
+      bitrate,
       '-bufsize',
-      '6M',
+      quality === '480p' ? '2400k' : '6M',
       '-threads',
       String(this.resolveThreads()),
       '-pix_fmt',
@@ -407,11 +485,13 @@ export class MediaTranscodeService {
       segmentSec,
       probed,
       outDir,
+      quality,
       onSegmentReady,
       signal,
     } = opts;
 
     mkdirSync(outDir, { recursive: true });
+    this.touchDir(dirname(outDir));
     const stagingDir = join(
       outDir,
       `.batch-${startIndex}-${Date.now()}-${Math.random()
@@ -436,8 +516,8 @@ export class MediaTranscodeService {
       '0:v:0',
       '-map',
       '0:a:0?',
-      ...this.buildScaleFilterArgs(probed, encoder),
-      ...this.videoEncodeArgs(encoder),
+      ...this.buildScaleFilterArgs(probed, encoder, quality),
+      ...this.videoEncodeArgs(encoder, quality),
     ];
 
     if (encoder === 'libx264') {
@@ -581,6 +661,7 @@ export class MediaTranscodeService {
     durationSec: number,
     probed: ProbedMedia | null,
     outPath: string,
+    quality?: TranscodeQuality,
   ): Promise<void> {
     if (!this.checkAvailable()) {
       throw new ServiceUnavailableException(
@@ -588,6 +669,7 @@ export class MediaTranscodeService {
       );
     }
     mkdirSync(dirname(outPath), { recursive: true });
+    this.touchDir(dirname(dirname(outPath)));
     const tmp = `${outPath}.part`;
     const encoder = this.pickVideoEncoder();
 
@@ -607,8 +689,8 @@ export class MediaTranscodeService {
       '0:v:0',
       '-map',
       '0:a:0?',
-      ...this.buildScaleFilterArgs(probed, encoder),
-      ...this.videoEncodeArgs(encoder),
+      ...this.buildScaleFilterArgs(probed, encoder, quality),
+      ...this.videoEncodeArgs(encoder, quality),
       '-c:a',
       'aac',
       '-b:a',
@@ -746,11 +828,21 @@ export class MediaTranscodeService {
     });
   }
 
-  /** 某个会话的分片缓存目录 */
-  segmentDir(sessionId: string): string {
+  /** 某个会话的分片缓存目录（传 quality 时按清晰度隔离子目录，字幕仍放会话根目录共用） */
+  segmentDir(sessionId: string, quality?: TranscodeQuality): string {
     const root =
       transcodeConfig.hlsCacheDir || join(tmpdir(), 'anime-chat-hls');
-    return join(root, sessionId);
+    return quality ? join(root, sessionId, quality) : join(root, sessionId);
+  }
+
+  /** 刷新会话缓存目录 mtime，避免子目录写入后外层会话目录被 TTL 误清理 */
+  private touchDir(dir: string) {
+    try {
+      const now = new Date();
+      utimesSync(dir, now, now);
+    } catch {
+      /* ignore */
+    }
   }
 
   /** 清理过期分片缓存（默认 6 小时没被访问过的会话目录） */

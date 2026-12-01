@@ -148,16 +148,15 @@ PLAYBACK_TRANSCODE_CONCURRENCY=    # 留空自动：floor(cores/2)（2 核为 1�
 
 现在：
 
-- `GET /api/playback/sessions/:id/hls.m3u8?token=` **一次性返回全部 `#EXTINF` + `#EXT-X-ENDLIST`**，
+- `GET /api/playback/sessions/:id/hls.m3u8?token=&quality=source|720p|480p` **一次性返回全部 `#EXTINF` + `#EXT-X-ENDLIST`**，
   播放器据此算出真实总时长（实测 24:00），进度条可以拖；同时立即在低优先级队列预热片头分片
-- `GET .../hls/:index.ts?token=` 命中磁盘缓存直接返回；未命中时以**单次 ffmpeg 批量切片**
+- `GET .../hls/:index.ts?token=&quality=source|720p|480p` 按清晰度隔离缓存子目录（`<sessionId>/<quality>/<index>.ts`，字幕仍放根目录共用），命中磁盘缓存直接返回；未命中时以**单次 ffmpeg 批量切片**
   （默认连续 5 片 = 30s，`-f hls -hls_flags temp_file -output_ts_offset` + `-force_key_frames`）
   产出：`temp_file` 保证首片一完成（~2s）立刻对外返回，同进程无缝继续把后 4 片写入缓存，
   省去逐片冷启与 HEVC 长 GOP 重复回溯解码；同一分片并发请求（多人同看）复用同一个任务
 - **后台滑动窗口预转码**：每次播放/命中分片时自动在低优先级队列保持前方 `PLAYBACK_HLS_PREFETCH_SEGMENTS`
-  （默认 12 片 = 72s）已转码缓存，满窗停手不白烧 CPU；高优客户端 seek 到未覆盖区间时立即抢占中止无关预转码（已落盘分片保留）
-- **2C2G 软解自适应**：2 核以下走 `libx264` 时默认限高 720p + 并发上限 1（精确配 `-threads`），
-  大幅降低 CPU 占空比（防云主机持续满载限频）并减少 ~40% 多人出流带宽；`ready` 会话的分片请求跳过 qB HTTP 与 MySQL 写入
+  （默认 12 片 = 72s）已转码缓存，满窗停手不白烧 CPU；高优客户端 seek 或切清晰度时立即抢占中止无关预转码（已落盘分片保留）
+- **手动清晰度切换与 2C2G 默认推荐**：`GET /api/playback/sessions/:id` 对转码会话返回 `transcodeQualities`（`原画 / 高清 720p / 流畅 480p`，按片源实际分辨率过滤不放大）与 `defaultQuality`（2 核以下软解默认推荐 `720p`，高配/硬解默认 `source`）；播放器底部控制条支持房主与观众各自一键切换清晰度并持久化至 `localStorage`，切画质自动保留当前播放进度与播放状态且不向房间误广播 `pause/seek`；`ready` 会话的分片请求跳过 qB HTTP 与 MySQL 写入
 - **多端平滑同步**（`usePlaybackSync`）：观众端按本地收到状态的单调时钟差计算目标进度（彻底规避电脑时钟偏差导致每 8s 误 seek），
   `1.0s~3.5s` 小偏差通过 `1.08x / 0.92x` 倍速无感追平，仅超 `3.5s` 或暂停对齐时硬 seek；hls.js 前向缓冲提升至 45s、开启 `startFragPrefetch` 并内置 fatal error 就地恢复
 - ⚠️ **分片必须保留连续时间戳**（批量路径 `-output_ts_offset`，单分片兜底 `-copyts`）。每段都从 0 开始会让 hls.js 认为第二段时间戳回退，表现出来就是「播到第一个分片末尾卡住」

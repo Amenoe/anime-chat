@@ -9,12 +9,16 @@
       :paused="playbackState?.paused"
       :danmaku="danmakuItems"
       :subtitles="subtitles"
+      :qualities="qualityOptions"
+      :quality="activeQuality"
+      :default-quality="defaultQuality"
       auto-retry
       @timeupdate="onTimeUpdate"
       @play="onPlay"
       @pause="onPause"
       @seek="onSeek"
       @error="onPlayerError"
+      @quality-change="onQualityChange"
     />
     <div v-else class="player-pane__placeholder">{{ placeholderText }}</div>
 
@@ -139,6 +143,7 @@ import AnimePlayer from '@/components/Player/AnimePlayer.vue'
 import SourceDrawer from '@/components/Room/SourceDrawer.vue'
 import { useSourceSearch } from '@/composables/useSourceSearch'
 import { usePlaybackSync } from '@/composables/usePlaybackSync'
+import { useHlsQuality } from '@/composables/useHlsQuality'
 import { fetchDanmaku } from '@/api/danmaku'
 import type { Danmu } from 'artplayer-plugin-danmuku'
 import DanmakuList from '@/components/Player/DanmakuList.vue'
@@ -339,11 +344,20 @@ function formatBytes(n: number) {
   return `${v.toFixed(i ? 1 : 0)} ${units[i]}`
 }
 
-/** mkv/HEVC 走 HLS 分片（真实时长 + 可拖动）；其它走原生 Range 流 */
+const { qualityOptions, defaultQuality, activeQuality, setQuality } = useHlsQuality(session)
+
+/** mkv/HEVC 走 HLS 分片（真实时长 + 可拖动 + 手动清晰度）；其它走原生 Range 流 */
 function urlFor(s: PlaybackSessionView) {
   return s.remuxRequired
-    ? buildHlsPlaylistUrl(s.id)
+    ? buildHlsPlaylistUrl(s.id, activeQuality.value)
     : buildPlaybackStreamUrl(s.id, { hls: s.playMode === 'hls' })
+}
+
+function onQualityChange(q: string) {
+  setQuality(q)
+  if (session.value?.remuxRequired && session.value.fileName && session.value.status !== 'failed') {
+    playUrl.value = urlFor(session.value)
+  }
 }
 
 function stopPoll() {

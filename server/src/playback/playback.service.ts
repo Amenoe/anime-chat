@@ -27,7 +27,11 @@ import {
   PlaybackSession,
   PlaybackStatus,
 } from './entities/playback-session.entity';
-import { MediaTranscodeService, ProbedMedia } from './media-transcode.service';
+import {
+  MediaTranscodeService,
+  ProbedMedia,
+  TranscodeQuality,
+} from './media-transcode.service';
 import { QbittorrentService } from './qbittorrent.service';
 import { PlayCandidate, SourceSearchService } from './source-search.service';
 
@@ -361,6 +365,9 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     let mode: 'progressive' | 'stream' | 'hls' = 'progressive';
     if (this.isStreamSession(session)) {
       mode = this.looksLikeHlsPlaylist(session.source_uri) ? 'hls' : 'stream';
+    } else if (session.local_path) {
+      // 探测结果走内存缓存（首探一次 ffprobe），便于返回准确的原画分辨率与可选清晰度列表
+      await this.probeLocal(session).catch(() => null);
     }
     return this.toView(session, mode);
   }
@@ -507,6 +514,7 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     id: string,
     userId: string,
     token?: string,
+    qualityRaw?: string,
   ): Promise<string> {
     const session = await this.findOwned(id, userId);
     await this.refreshThrottled(session);
@@ -525,9 +533,11 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
       throw new ServiceUnavailableException('正在读取视频信息，请稍候');
     }
 
+    const quality = this.transcoder.normalizeQuality(qualityRaw);
+
     // 拿到 playlist 即在低优先级后台预热片头分片，利用选源/开播前的空闲时间提前建缓冲
-    this.touchHlsCursor(session.id, 0);
-    this.schedulePrefetch(session, probed);
+    this.touchHlsCursor(session.id, quality, 0);
+    this.schedulePrefetch(session, probed, quality);
 
     const seg = transcodeConfig.segmentSeconds;
     const count = Math.ceil(duration / seg);
@@ -538,7 +548,10 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
       '#EXT-X-MEDIA-SEQUENCE:0',
       '#EXT-X-PLAYLIST-TYPE:VOD',
     ];
-    const q = token ? `?token=${encodeURIComponent(token)}` : '';
+    const params = new URLSearchParams();
+    if (token) params.set('token', token);
+    params.set('quality', quality);
+    const q = `?${params.toString()}`;
     for (let i = 0; i < count; i++) {
       const d = Math.min(seg, duration - i * seg);
       lines.push(`#EXTINF:${d.toFixed(3)},`);
@@ -558,6 +571,7 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     id: string,
     userId: string,
     index: number,
+    qualityRaw?: string,
   ): Promise<{ path: string; size: number }> {
     const session = await this.findOwned(id, userId);
     await this.refreshThrottled(session);
@@ -585,18 +599,19 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
       throw new ServiceUnavailableException('该位置尚未下载，请稍候');
     }
 
-    this.touchHlsCursor(session.id, index);
+    const quality = this.transcoder.normalizeQuality(qualityRaw);
+    this.touchHlsCursor(session.id, quality, index);
 
-    const segDir = this.transcoder.segmentDir(session.id);
+    const segDir = this.transcoder.segmentDir(session.id, quality);
     const outPath = join(segDir, `${index}.ts`);
     if (this.isFilePath(outPath)) {
-      this.schedulePrefetch(session, probed);
+      this.schedulePrefetch(session, probed, quality);
       return { path: outPath, size: statSync(outPath).size };
     }
 
     const inflight = this.segmentTasks.get(outPath);
     if (inflight) {
-      this.schedulePrefetch(session, probed);
+      this.schedulePrefetch(session, probed, quality);
       const path = await inflight;
       return { path, size: statSync(path).size };
     }
@@ -610,20 +625,23 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
       index,
       transcodeConfig.batchSegments,
       'urgent',
+      quality,
     );
     if (batch) {
       try {
         const path = await batch.firstSegment;
-        this.schedulePrefetch(session, probed);
+        this.schedulePrefetch(session, probed, quality);
         return { path, size: statSync(path).size };
       } catch (e) {
         // 批量切片偶发异常时回落单分片精确转码兜底，确保当前播放不断流
         if (this.isFilePath(outPath)) {
-          this.schedulePrefetch(session, probed);
+          this.schedulePrefetch(session, probed, quality);
           return { path: outPath, size: statSync(outPath).size };
         }
         this.logger.warn(
-          `batch hls ${session.id}#${index} failed, fallback single: ${
+          `batch hls ${
+            session.id
+          }[${quality}]#${index} failed, fallback single: ${
             e instanceof Error ? e.message : e
           }`,
         );
@@ -644,13 +662,14 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
         dur,
         probed,
         outPath,
+        quality,
       );
       return outPath;
     }, 'urgent');
     this.segmentTasks.set(outPath, fallbackTask);
     try {
       const path = await fallbackTask;
-      this.schedulePrefetch(session, probed);
+      this.schedulePrefetch(session, probed, quality);
       return { path, size: statSync(path).size };
     } finally {
       this.segmentTasks.delete(outPath);
@@ -666,11 +685,12 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     duration: number,
     startIndex: number,
     maxCount: number,
+    quality?: TranscodeQuality,
   ): number {
     const seg = transcodeConfig.segmentSeconds;
     const total = Math.ceil(duration / seg);
     const downloaded = this.downloadedSeconds(session, duration);
-    const segDir = this.transcoder.segmentDir(session.id);
+    const segDir = this.transcoder.segmentDir(session.id, quality);
     const limit = Math.max(1, maxCount);
 
     let count = 0;
@@ -697,6 +717,7 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     startIndex: number,
     maxCount: number,
     priority: 'urgent' | 'prefetch',
+    quality: TranscodeQuality,
   ): { firstSegment: Promise<string>; batchDone: Promise<boolean> } | null {
     const duration = probed.durationSec || 0;
     const seg = transcodeConfig.segmentSeconds;
@@ -705,10 +726,11 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
       duration,
       startIndex,
       maxCount,
+      quality,
     );
     if (batchCount <= 0) return null;
 
-    const segDir = this.transcoder.segmentDir(session.id);
+    const segDir = this.transcoder.segmentDir(session.id, quality);
     const startSec = startIndex * seg;
 
     // 仅需 1 片时直接走单分片路径，零临时目录开销
@@ -723,6 +745,7 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
           dur,
           probed,
           outPath,
+          quality,
         );
         return outPath;
       }, priority);
@@ -806,6 +829,7 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
           segmentSec: seg,
           probed,
           outDir: segDir,
+          quality,
           signal: abortController?.signal,
           onSegmentReady: (idx, readyPath) => {
             const d = deferreds.get(idx);
@@ -852,10 +876,15 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     return { firstSegment, batchDone };
   }
 
-  /** 记录会话最近播放游标（多观众取较大值，便于预转码跑在最前方） */
-  private touchHlsCursor(sessionId: string, index: number) {
+  /** 记录会话（按清晰度隔离）最近播放游标（多观众取较大值，便于预转码跑在最前方） */
+  private touchHlsCursor(
+    sessionId: string,
+    quality: TranscodeQuality,
+    index: number,
+  ) {
+    const key = `${sessionId}:${quality}`;
     const now = Date.now();
-    const prev = this.sessionHlsCursor.get(sessionId);
+    const prev = this.sessionHlsCursor.get(key);
     // 若距离上次请求不到 30s 且不是大幅回跳，则保持较前的游标
     const nextIndex =
       prev &&
@@ -864,7 +893,7 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
       prev.index - index <= 8
         ? prev.index
         : index;
-    this.sessionHlsCursor.set(sessionId, { index: nextIndex, touchedAt: now });
+    this.sessionHlsCursor.set(key, { index: nextIndex, touchedAt: now });
   }
 
   /**
@@ -872,13 +901,18 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
    * 始终尝试在当前播放游标前方保持 `prefetchSegments`（默认 12 片 = 72s）已转码缓存，
    * 满窗后自动停手不白烧 CPU；有新播放推进再续上。
    */
-  private schedulePrefetch(session: PlaybackSession, probed: ProbedMedia) {
+  private schedulePrefetch(
+    session: PlaybackSession,
+    probed: ProbedMedia,
+    quality: TranscodeQuality,
+  ) {
     const windowSize = transcodeConfig.prefetchSegments;
     if (windowSize <= 0) return;
-    if (this.prefetchQueuedSessions.has(session.id)) return;
+    const key = `${session.id}:${quality}`;
+    if (this.prefetchQueuedSessions.has(key)) return;
     if (!session.local_path || !this.isFilePath(session.local_path)) return;
 
-    const cursor = this.sessionHlsCursor.get(session.id);
+    const cursor = this.sessionHlsCursor.get(key);
     if (!cursor) return;
     // 会话超过 90s 无任何客户端拉流则停止预转码，避免空房空烧 CPU
     if (Date.now() - cursor.touchedAt > 90_000) return;
@@ -889,7 +923,7 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     if (total <= 0) return;
 
     const downloaded = this.downloadedSeconds(session, duration);
-    const segDir = this.transcoder.segmentDir(session.id);
+    const segDir = this.transcoder.segmentDir(session.id, quality);
     const windowEnd = Math.min(total - 1, cursor.index + windowSize);
 
     let nextMissing = -1;
@@ -911,20 +945,21 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
       nextMissing,
       batchSize,
       'prefetch',
+      quality,
     );
     if (!batch) return;
 
-    this.prefetchQueuedSessions.add(session.id);
+    this.prefetchQueuedSessions.add(key);
     void batch.batchDone
       .then((completed) => {
-        this.prefetchQueuedSessions.delete(session.id);
+        this.prefetchQueuedSessions.delete(key);
         // 仅在本批次完整结束（非被高优抢占中止/失败）时续填前瞻窗口
         if (completed) {
-          setImmediate(() => this.schedulePrefetch(session, probed));
+          setImmediate(() => this.schedulePrefetch(session, probed, quality));
         }
       })
       .catch(() => {
-        this.prefetchQueuedSessions.delete(session.id);
+        this.prefetchQueuedSessions.delete(key);
       });
   }
 
@@ -1580,12 +1615,17 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
   ) {
     // 不再是「playable/ready 才给地址」：下载中也要给，前端先挂播放器、缓冲不足自动重试
     const playable = session.status !== 'failed';
+    const probed = this.probeCache.get(session.local_path) ?? null;
     const remuxRequired =
       !this.isStreamSession(session) &&
       (this.transcoder.needsRemux(session.file_name) ||
-        this.transcoder.needsVideoTranscode(
-          this.probeCache.get(session.local_path)?.videoCodec,
-        ));
+        this.transcoder.needsVideoTranscode(probed?.videoCodec));
+    const transcodeQualities = remuxRequired
+      ? this.transcoder.availableQualities(probed)
+      : undefined;
+    const defaultQuality = remuxRequired
+      ? this.transcoder.defaultQuality()
+      : undefined;
     return {
       id: session.id,
       status: session.status as PlaybackStatus,
@@ -1602,6 +1642,10 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
       playMode,
       /** true = 服务端需要 ffmpeg 转封装/转码（mkv、HEVC 等），前端提示「转码播放」 */
       remuxRequired,
+      /** 转码播放时可选清晰度列表（原画 / 720p / 480p） */
+      transcodeQualities,
+      /** 服务端推荐默认清晰度（2C2G 默认 720p，高配/硬解默认原画，用户可随时切换） */
+      defaultQuality,
     };
   }
 
