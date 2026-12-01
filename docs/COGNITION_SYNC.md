@@ -174,14 +174,53 @@ pnpm run e2e:core    # 放映大厅、追番闭环、聊天媒体、健康检查
 
 **UI 类改动**需用 headless Chrome 真实渲染验收（如样式滚动、主题切换、交互状态），不能只凭类型检查收工。验证服务请避开 3000/8012 上正在运行的开发进程。
 
-## 9. 提交约定（单仓）
+## 9. Git 分支管理与提交规范
 
-> `anime-chat` 单仓一次提交（`client/` + `server/` + `docs/` 可一起）；独立仓 `anime-ai` 单独提交。
+> 本节为工作区（`anime-chat` 单仓与 `anime-ai` 独立仓）分支流转与提交的**唯一权威规范**。
+> 执行提交与发布检查时配合 [`../skills/ship-code/SKILL.md`](../skills/ship-code/SKILL.md)。
 
-- emoji 前缀 Angular 风格，中文 subject：`🌟feat` `🐛fix` `📝docs` `💎style` `🌠refactor`
-  `🚀perf` `🚨test` `📦build` `👷ci` `🔂revert`
-- 每完成一个步骤验收后即执行校验并先在本地提交，待用户确认无误后再推送至远端；commit 须附分模块/分条目的详细中文正文（写明关键行为变化与联动文档）
-- 流程：CR → lint/prettier → type-check → build → 小步本地 commit → `merge --no-ff` 回 `main`
-  → 待用户确认后 `push origin main` → 删分支
-- **`.env*` 一律不提交**
-- 禁止提交 Claude 元数据 trailer
+### 9.1 核心开发原则
+
+- **严禁直接在主干开发**：所有新功能、Bug 修复、重构或实验性改动，必须从对应基准分支切出独立分支进行，禁止直接向 `main` / `master` 提交未验证代码（注：本仓推送 `main` 会触发 CI/CD 自动部署）。
+- **环境与任务隔离**：多任务并行、不同上线排期或存在互斥逻辑的需求，必须拆分为独立分支隔离，保证各任务互不干扰、主线随时可发布。
+- **单步闭环与推送把关**：每完成一个阶段并验收通过后，先在当前开发分支执行校验并本地 `git commit`；**推送远端（`git push`）与合入生产主干前须等待用户确认**。
+
+### 9.2 分支类型与流转规范
+
+| 分支名称 | 派生来源 | 合并目标 | 职责与使用场景 |
+| --- | --- | --- | --- |
+| **`main` / `master`** | - | - | **生产分支**：仅存放已上线、稳定可发布的代码（本仓主干为 `main`）。严禁直接开发。 |
+| **`develop`** | `main` / `master` | `main` / `master` | **主开发分支**：日常阶段性开发集成分支。验证通过后合并至 `main` / `master` 准备发布。 |
+| **`feature/*`** | `develop` | `develop` | **功能分支**：并行开发新需求、常规修复或不同排期功能（如 `feature/promo-newyear`）。可多条并存，合并后删除。 |
+| **`hotfix/*`** | `main` / `master` | `main` / `master`、`develop`、`test` / `pre` | **紧急修复分支**：修复线上生产紧急 Bug（如 `hotfix/auth-token-leak`）。修复后**必须同步回并**主干与各开发/测试分支，防止下次发布导致修复回退。 |
+| **`test` / `pre`** | `develop` | - | **测试 / 预发分支**：用于提测、联调与上线前预演验证（不反向合回开发主线）。 |
+
+流转关系：
+
+```text
+feature/*  ──(merge --no-ff)──► develop ──(merge --no-ff)──► main / master（生产）
+                                   │                               │
+                                   └──► test / pre（提测/预演）     ▼
+                                                          hotfix/*（紧急修复）
+                                                                   │
+                                       同步回并 ◄──────────────────┴──► main / master、develop、test / pre
+```
+
+### 9.3 提交与合并约定
+
+- **仓库边界**：`anime-chat` 单仓一次提交（`client/` + `server/` + `docs/` + `skills/` 可合并）；`anime-ai` 独立仓单独提交。
+- **提交信息格式**：emoji 前缀 Angular 风格中文，`subject` 不得以大写词开头（commitlint 强制）：
+  `🌟feat` `🐛fix` `📝docs` `💎style` `🌠refactor` `🚀perf` `🚨test` `📦build` `👷ci` `🔂revert`
+- **详细提交正文**：首行之后空一行，附分模块/分条目的中文正文（写明核心改动、影响范围与联动文档），严禁附带任何 AI/Claude 元数据 trailer。
+- **安全与暂存**：显式按路径 `git add <paths>`（勿盲目 `git add .` 误带无关文件）；**`.env*` 永不提交**。
+- **标准流转**：切独立分支 → 验证（§8）与 CR → 小步本地 `git commit` → `--no-ff` 合并至目标分支 → 待用户确认后 `git push` → 清理已合并临时分支。
+
+### 9.4 AI 执行检查清单
+
+在协助开发、规划流程或生成 Git 命令前，必须逐项确认：
+
+1. **核对当前分支与工作区**：先检查 `git branch --show-current` 与 `git status`，禁止在 `main` / `master` 上直接开发或提交；若仓库尚未初始化 `develop` 分支，先提示用户确认建分支策略。
+2. **识别任务性质与基准分支**：新功能/常规改动从 `develop` 切 `feature/<功能名>`；线上紧急故障从 `main` / `master` 切 `hotfix/<问题描述>`。
+3. **处理排期与模块冲突**：同一模块存在不同上线时间或互斥需求（如活动 A 先上线、活动 B 后上线且需下线 A）时，主动拆分独立 `feature/*` 分支管理，避免代码相互覆盖。
+4. **提醒 `hotfix` 多分支同步**：涉及线上紧急修复时，主动提示并给出同步合并回 `main` / `master`、`develop` 与 `test` / `pre` 的完整步骤，防止代码回退。
+5. **先本地提交、后确认推送**：验收通过后显式暂存并完成本地提交（附详细中文正文），明确向用户汇报后再等待确认推送。

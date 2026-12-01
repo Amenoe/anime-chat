@@ -22,13 +22,15 @@ description: >
 
 ## 顺序
 
-1. `git status` / `git diff` — 排除 `.env`、密钥、用户有意删除项
+1. **分支与工作区检查**：核对 `git branch --show-current`、`git status`、`git diff`
+   - 严禁直接在 `main` / `master` 开发或提交未验证代码；确认按任务性质位于正确分支（`feature/*` 基于 `develop`，`hotfix/*` 基于 `main` / `master`；完整分支流转见 `docs/COGNITION_SYNC.md` §9）
+   - 排除 `.env*`、密钥、用户有意删除项与无关未跟踪文件
 2. **CR** 阻断项必须先修
 3. **eslint / prettier**（前端优先 lint-staged；hook 不可靠时显式跑）
 4. type-check（exit 0）
 5. build（exit 0）
 6. `git add <paths>`（显式指定路径，避免 `git add .` 误带无关改动或根目录空锁文件）→ `git commit -m "<emoji><type>(<scope>): <中文标题>" -m "<分模块详细变更正文>"`（无 Claude/AI trailer）
-7. `git push origin HEAD`（**需等用户确认没问题后再执行**；仅当用户明确要求推送时直接执行）
+7. 合并与推送（**需等用户确认没问题后再执行**；`hotfix/*` 须同步回并 `main`/`master`、`develop`、`test`/`pre`，避免后续发布导致修复回退）
 8. 汇报表格 + CR 摘要
 
 ## 本地约束

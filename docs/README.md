@@ -10,7 +10,7 @@
 | 文档 | 内容 | 什么时候读 |
 | --- | --- | --- |
 | [`PROJECT_MEMORY.md`](./PROJECT_MEMORY.md) | 项目概览、当前进度、任务看板、修复记录、Git Ship 流程 | 第一次进项目；想知道「做到哪了」 |
-| [`COGNITION_SYNC.md`](./COGNITION_SYNC.md) | 前后端认知同步：响应信封、双 token、命名对齐、改动联动清单、验证与提交约定 | 改任何一端之前 |
+| [`COGNITION_SYNC.md`](./COGNITION_SYNC.md) | 前后端认知同步：响应信封、双 token、命名对齐、改动联动清单、验证与 Git 分支/提交规范 | 改任何一端或执行 Git 流转之前 |
 | [`api-contract.md`](./api-contract.md) | 接口契约：响应信封、双 token 鉴权、用户/追番/放映室/点播/AI/埋点/管理端 | 改接口或调用接口 |
 | [`playback-architecture.md`](./playback-architecture.md) | 播放架构：BT/磁力 → 站内播、qBittorrent、边下边播、HLS、字幕 | 改播放链路 |
 | [`playback-optimization-2026-12.md`](./playback-optimization-2026-12.md) | 2C2G 多人点播卡顿排查、零转码直出重构与线上验收实测复盘 | 查阅性能优化依据 / 排错参考 |
@@ -35,7 +35,7 @@
 | 改 AI（对话、工具、RAG） | `AI.md` | `api-contract.md` §4、`../../anime-ai/AGENTS.md` |
 | 改管理端 | `admin-roadmap.md` | `api-contract.md` §7 |
 | 部署 / 排错 | `DEPLOYMENT.md` | `../scripts/deploy/README.md`、`../skills/deploy/SKILL.md` |
-| 提交 / 验证 | `COGNITION_SYNC.md` §8–§9 | `PROJECT_MEMORY.md` §5 |
+| 分支 / 提交 / 验证 | `COGNITION_SYNC.md` §8–§9 | `../skills/ship-code/SKILL.md` |
 
 
 ## 技能库
