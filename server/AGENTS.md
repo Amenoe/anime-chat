@@ -15,7 +15,7 @@
 ```bash
 pnpm start:dev                                    # 开发模式 localhost:3000
 pnpm exec tsc --noEmit -p tsconfig.build.json     # 类型检查
-CI=true pnpm test                                 # Jest 单元测试（9 套 40 用例，离线零依赖）
+CI=true pnpm test                                 # Jest 单元测试（10 套 48 用例，离线零依赖）
 pnpm run build                                    # nest build
 pnpm run lint                                     # ESLint
 pnpm exec prettier --check "src/**/*.ts"          # 格式检查
@@ -72,3 +72,6 @@ pnpm run e2e:core    # 放映大厅/追番闭环/聊天媒体/健康检查（20 
    - 进房须 upsert `GroupUserMap`，建会话须传 `groupId`，否则观众拉流 404。
    - `local_path` 必须校验为普通文件（多文件种子 `content_path` 是目录）；Range 裁剪到 `min(fileSize, qB downloaded)`；HLS 分片必须带 `-copyts`；双语字幕同刻 cue 须合并。
    - 详情见 [`../docs/playback-architecture.md`](../docs/playback-architecture.md)。
+4. **Bangumi 外部聚合（`bangumi` 模块）**：
+   - 本机/国内环境直连 `https://api.bgm.tv` 易超时，默认反代走 `https://bgmapi.rainmory.xyz`（旧 `bgmapi-anime.pages.dev` 已 404）；出站请求统一走 `core/http/outbound.ts`。
+   - `POST /v0/search/subjects` 的 `limit` 与 `offset` 必须走 **URL query**（放进 JSON body 会被静默忽略并回落到默认 10 条）。

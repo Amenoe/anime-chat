@@ -147,7 +147,7 @@
 
 ## 8. 验证约定
 
-后端已接入 Jest 单元测试（9 套 40 用例）与 3 套真实 MySQL E2E 脚本，并纳入 CI 门禁；前端无单元测试框架，UI 改动须真实浏览器验证。
+后端已接入 Jest 单元测试（10 套 48 用例）与 3 套真实 MySQL E2E 脚本，并纳入 CI 门禁；前端无单元测试框架，UI 改动须真实浏览器验证。
 
 **改动后基础检查：**
 
@@ -180,6 +180,7 @@ pnpm run e2e:core    # 放映大厅、追番闭环、聊天媒体、健康检查
 
 - emoji 前缀 Angular 风格，中文 subject：`🌟feat` `🐛fix` `📝docs` `💎style` `🌠refactor`
   `🚀perf` `🚨test` `📦build` `👷ci` `🔂revert`
+- 每完成一个步骤验收后即执行校验、提交并推送；commit 须附分模块/分条目的详细中文正文（写明关键行为变化与联动文档）
 - 流程：CR → lint/prettier → type-check → build → 小步 commit → `merge --no-ff` 回 `main`
   → `push origin main` → 删分支
 - **`.env*` 一律不提交**

@@ -38,7 +38,7 @@ Vue 3.5（`<script setup lang="ts">`）+ TS 5.8 + Vite 5.4 + Pinia + Vue Router 
 
 ### 2. API 层与双 Token 刷新
 
-- `src/common/request/index.ts`：业务后端实例（挂 Bearer token、解包 `data`、`axios-utils.ts` 处理 401 并发合并静默刷新、封禁原因优先透出）。
+- `src/common/request/index.ts`：业务后端 `AxiosUtils` 实例（挂 Bearer token、解包 `data`、`axios-utils.ts` 处理 401 并发合并静默刷新、封禁原因优先透出）；⚠️ 其 `.get<T>({ url, params })` 接收**单个配置对象**，与原生 axios 实例 `bangumiRequest.get(url, config)` 签名不同。
 - `src/common/request/bangumi.ts`：Bangumi API 实例（无信封直接返回 `response.data`，浏览器禁止设 `User-Agent`）。
 - `src/api/`：`home.ts` / `search.ts` / `login.ts` / `room.ts` / `playback.ts` / `media-source.ts` / `user-anime.ts` / `danmaku.ts` / `user-settings.ts` / `chat.ts` / `ai.ts` / `admin.ts`。
 
@@ -56,6 +56,8 @@ Vue 3.5（`<script setup lang="ts">`）+ TS 5.8 + Vite 5.4 + Pinia + Vue Router 
 - ⚠️ **滚动条 Chromium 兼容**：`scrollbar-color` / `scrollbar-width` 只能写在 `@supports (-moz-appearance: none)` 内，否则 Chromium 会忽略所有 `::-webkit-scrollbar` 自定义样式。
 - ⚠️ **全局 `#app img { object-fit: cover }`**：ID 选择器权重高，需要完整展示的图片（如 `AiFab` 透明立绘）须加 `object-fit: contain !important`。
 - ⚠️ **动态 DOM 样式**：通过 `createElement` 动态插入的图片等节点不带 Vue scoped `data-v`，规则须用 `:deep(...)`。
+- ⚠️ **Element Plus 暗黑空状态与图标色覆写**：`.el-empty` 在自身类上声明了 `--el-empty-fill-color-0..9` / `--el-svg-monochrome-grey`，写在 `:root` 会被遮蔽，须直接覆写在 `html[data-theme='dark'] .el-empty`；`.el-icon` 内部读 `var(--color)`，改色须同时设置 `--color` 与 `color`。
+- ⚠️ **Less 嵌套 `&` 与 `ResizeObserver`**：组合状态切勿写 `&.collapsed &__icon`（两个 `&` 会重复展开完整父路径）；`ResizeObserver` 触发布局列数/状态更新时包一层 `requestAnimationFrame` 防 Chromium `ResizeObserver loop` 告警。
 
 ### 5. 播放、管理端与全局悬浮球（`AiFab`）
 
