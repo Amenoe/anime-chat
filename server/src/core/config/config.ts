@@ -190,15 +190,15 @@ export const transcodeConfig = {
     12,
   ),
   /**
-   * 后台预转码前瞻分片数（默认 12 片 = 72s）：
+   * 后台预转码前瞻分片数（默认 24 片 = 144s）：
    * 播放或暂停等待期间在低优先级队列提前把后续分片转到磁盘，播放时直接命中缓存（0ms 等待）；
    * 设为 0 可关闭预转码。
    */
   prefetchSegments: parseOptionalInt(
     process.env.PLAYBACK_HLS_PREFETCH_SEGMENTS,
-    12,
+    24,
     0,
-    60,
+    120,
   ),
   /**
    * HLS 分片时长（秒）。

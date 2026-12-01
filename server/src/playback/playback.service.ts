@@ -898,7 +898,7 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * 后台滑动窗口预转码：
-   * 始终尝试在当前播放游标前方保持 `prefetchSegments`（默认 12 片 = 72s）已转码缓存，
+   * 始终尝试在当前播放游标前方保持 `prefetchSegments`（默认 24 片 = 144s）已转码缓存，
    * 满窗后自动停手不白烧 CPU；有新播放推进再续上。
    */
   private schedulePrefetch(
@@ -914,8 +914,8 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
 
     const cursor = this.sessionHlsCursor.get(key);
     if (!cursor) return;
-    // 会话超过 90s 无任何客户端拉流则停止预转码，避免空房空烧 CPU
-    if (Date.now() - cursor.touchedAt > 90_000) return;
+    // 会话超过 180s 无任何客户端拉流则停止预转码，兼顾暂停攒缓冲与避免空房空烧 CPU
+    if (Date.now() - cursor.touchedAt > 180_000) return;
 
     const duration = probed.durationSec || 0;
     const seg = transcodeConfig.segmentSeconds;
@@ -1623,9 +1623,15 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     const transcodeQualities = remuxRequired
       ? this.transcoder.availableQualities(probed)
       : undefined;
-    const defaultQuality = remuxRequired
+    const rawDefaultQuality = remuxRequired
       ? this.transcoder.defaultQuality()
       : undefined;
+    // 片源本身 <= 720p 时候选列表不含独立 720p 档，默认档位回落到「原画」以便前端正确标注推荐项
+    const defaultQuality =
+      rawDefaultQuality &&
+      transcodeQualities?.some((q) => q.key === rawDefaultQuality)
+        ? rawDefaultQuality
+        : transcodeQualities?.[0]?.key;
     return {
       id: session.id,
       status: session.status as PlaybackStatus,

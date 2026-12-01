@@ -1,3 +1,4 @@
+import { spawnSync } from 'child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -46,7 +47,7 @@ describe('HLS transcode & playback smoothness optimizations', () => {
 
       expect(svc.buildScaleFilterArgs(probed1080, 'libx264')).toEqual([
         '-vf',
-        'scale=-2:min(720,ih):flags=fast_bilinear',
+        'scale=-2:trunc(min(720\\,ih)/2)*2:flags=fast_bilinear',
       ]);
       expect(svc.buildScaleFilterArgs(probed720, 'libx264')).toEqual([]);
 
@@ -85,11 +86,11 @@ describe('HLS transcode & playback smoothness optimizations', () => {
       );
       expect(svc.buildScaleFilterArgs(probed1080, 'libx264', '720p')).toEqual([
         '-vf',
-        'scale=-2:min(720,ih):flags=fast_bilinear',
+        'scale=-2:trunc(min(720\\,ih)/2)*2:flags=fast_bilinear',
       ]);
       expect(svc.buildScaleFilterArgs(probed1080, 'libx264', '480p')).toEqual([
         '-vf',
-        'scale=-2:min(480,ih):flags=fast_bilinear',
+        'scale=-2:trunc(min(480\\,ih)/2)*2:flags=fast_bilinear',
       ]);
 
       expect(svc.availableQualities(probed1080).map((q) => q.key)).toEqual([
@@ -101,6 +102,47 @@ describe('HLS transcode & playback smoothness optimizations', () => {
         'source',
         '480p',
       ]);
+    });
+
+    it('produces a valid ffmpeg filtergraph expression for 720p and 480p when ffmpeg is installed', () => {
+      const svc = new MediaTranscodeService();
+      if (!svc.checkAvailable()) return;
+
+      const probed1080: ProbedMedia = {
+        formatName: 'matroska',
+        videoCodec: 'hevc',
+        audioCodec: 'aac',
+        width: 1920,
+        height: 1080,
+        durationSec: 10,
+        subtitleTracks: [],
+      };
+
+      for (const quality of ['720p', '480p'] as const) {
+        const filterArgs = svc.buildScaleFilterArgs(
+          probed1080,
+          'libx264',
+          quality,
+        );
+        const res = spawnSync(
+          transcodeConfig.ffmpegPath,
+          [
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-f',
+            'lavfi',
+            '-i',
+            'testsrc=duration=0.2:size=1920x1080:rate=10',
+            ...filterArgs,
+            '-f',
+            'null',
+            '-',
+          ],
+          { timeout: 10000 },
+        );
+        expect(res.status).toBe(0);
+      }
     });
   });
 

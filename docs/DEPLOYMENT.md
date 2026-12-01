@@ -134,7 +134,7 @@ QB_USERNAME=admin
 QB_PASSWORD=<QB_PASS>
 QB_DOWNLOAD_PATH=/www/wwwroot/anime-chat/server/data/bt-downloads   # 宿主机绝对路径，须与 compose 卷对齐
 
-# 2 核机器无硬件编码器：2 核以下 libx264 自动限高 720p + 单进程批量切片 + 72s 前瞻预转码
+# 2 核机器无硬件编码器：2 核以下 libx264 默认推荐 720p（可手动切原画/480p）+ 单进程批量切片 + 144s 前瞻预转码
 PLAYBACK_VIDEO_ENCODER=libx264
 PLAYBACK_TRANSCODE_MAX_BITRATE=3M
 PLAYBACK_HLS_CACHE_TTL_HOURS=3

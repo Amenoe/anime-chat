@@ -315,9 +315,11 @@ function createPlayer(url: string) {
         if (Hls.isSupported()) {
           const hls = new Hls({
             enableWorker: true,
-            // 服务端批量预转码 + 磁盘缓存：加大前向缓冲并开启分片预取，减少多人同看偶发抖动
-            maxBufferLength: 45,
-            maxMaxBufferLength: 90,
+            // 服务端批量预转码 + 磁盘缓存：前向预加载约 25 片（150s / 2.5 分钟），暂停时也能攒足缓冲；
+            // 已播超过 30s 的旧缓冲自动回收，兼顾流畅度与移动端 MSE 内存占用
+            maxBufferLength: 150,
+            maxMaxBufferLength: 240,
+            maxBufferSize: 150 * 1000 * 1000,
             backBufferLength: 30,
             startFragPrefetch: true,
             maxBufferHole: 0.5,

@@ -392,7 +392,7 @@ export class MediaTranscodeService {
     return 0;
   }
 
-  /** 按需限高缩放滤镜（只缩小不放大，保持偶数宽与 16:9 比例） */
+  /** 按需限高缩放滤镜（只缩小不放大，保持偶数宽高与原比例；ffmpeg 滤镜内逗号须转义） */
   buildScaleFilterArgs(
     probed?: ProbedMedia | null,
     encoder = this.pickVideoEncoder(),
@@ -401,7 +401,7 @@ export class MediaTranscodeService {
     const maxH = this.qualityToMaxHeight(quality, encoder);
     if (maxH <= 0) return [];
     if (probed?.height && probed.height <= maxH) return [];
-    return ['-vf', `scale=-2:min(${maxH},ih):flags=fast_bilinear`];
+    return ['-vf', `scale=-2:trunc(min(${maxH}\\,ih)/2)*2:flags=fast_bilinear`];
   }
 
   /** 计算单个 ffmpeg 进程应使用的线程数，避免多进程多线程争抢 vCPU */
@@ -675,6 +675,7 @@ export class MediaTranscodeService {
 
     const args = [
       '-hide_banner',
+      '-y',
       '-loglevel',
       'error',
       '-ss',
@@ -704,22 +705,31 @@ export class MediaTranscodeService {
       tmp,
     ];
 
-    await new Promise<void>((resolve, reject) => {
-      const ff = spawn(transcodeConfig.ffmpegPath, args, {
-        stdio: ['ignore', 'ignore', 'pipe'],
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const ff = spawn(transcodeConfig.ffmpegPath, args, {
+          stdio: ['ignore', 'ignore', 'pipe'],
+        });
+        let err = '';
+        ff.stderr.on('data', (chunk: Buffer) => {
+          err = (err + chunk.toString()).slice(-600);
+        });
+        ff.on('error', reject);
+        ff.on('exit', (code) => {
+          if (code === 0) resolve();
+          else reject(new Error(`ffmpeg 分片转码失败 (${code}): ${err}`));
+        });
       });
-      let err = '';
-      ff.stderr.on('data', (chunk: Buffer) => {
-        err = (err + chunk.toString()).slice(-600);
-      });
-      ff.on('error', reject);
-      ff.on('exit', (code) => {
-        if (code === 0) resolve();
-        else reject(new Error(`ffmpeg 分片转码失败 (${code}): ${err}`));
-      });
-    });
 
-    renameSync(tmp, outPath);
+      renameSync(tmp, outPath);
+    } catch (e) {
+      try {
+        rmSync(tmp, { force: true });
+      } catch {
+        /* ignore */
+      }
+      throw e;
+    }
   }
 
   /**
@@ -740,29 +750,39 @@ export class MediaTranscodeService {
     }
     mkdirSync(dirname(outPath), { recursive: true });
     const tmp = `${outPath}.part`;
-    await this.runFfmpeg([
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-i',
-      filePath,
-      '-map',
-      `0:${streamIndex}`,
-      '-c:s',
-      'webvtt',
-      '-f',
-      'webvtt',
-      tmp,
-    ]);
-    // 双语字幕（ASS 里原文/译文各一条 Dialogue）转出来是同一时刻的多个 cue，
-    // 浏览器会把它们叠在同一行 —— 合并成一条多行 cue，才能上下两行正常显示
     try {
-      const raw = readFileSync(tmp, 'utf8');
-      writeFileSync(tmp, this.normalizeVtt(raw), 'utf8');
-    } catch {
-      /* 后处理失败就用 ffmpeg 原样输出 */
+      await this.runFfmpeg([
+        '-hide_banner',
+        '-y',
+        '-loglevel',
+        'error',
+        '-i',
+        filePath,
+        '-map',
+        `0:${streamIndex}`,
+        '-c:s',
+        'webvtt',
+        '-f',
+        'webvtt',
+        tmp,
+      ]);
+      // 双语字幕（ASS 里原文/译文各一条 Dialogue）转出来是同一时刻的多个 cue，
+      // 浏览器会把它们叠在同一行 —— 合并成一条多行 cue，才能上下两行正常显示
+      try {
+        const raw = readFileSync(tmp, 'utf8');
+        writeFileSync(tmp, this.normalizeVtt(raw), 'utf8');
+      } catch {
+        /* 后处理失败就用 ffmpeg 原样输出 */
+      }
+      renameSync(tmp, outPath);
+    } catch (e) {
+      try {
+        rmSync(tmp, { force: true });
+      } catch {
+        /* ignore */
+      }
+      throw e;
     }
-    renameSync(tmp, outPath);
   }
 
   /** 合并「开始时间相同」的相邻 cue（双语字幕），其余内容原样保留 */

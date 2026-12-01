@@ -155,10 +155,10 @@ PLAYBACK_TRANSCODE_CONCURRENCY=    # 留空自动：floor(cores/2)（2 核为 1�
   产出：`temp_file` 保证首片一完成（~2s）立刻对外返回，同进程无缝继续把后 4 片写入缓存，
   省去逐片冷启与 HEVC 长 GOP 重复回溯解码；同一分片并发请求（多人同看）复用同一个任务
 - **后台滑动窗口预转码**：每次播放/命中分片时自动在低优先级队列保持前方 `PLAYBACK_HLS_PREFETCH_SEGMENTS`
-  （默认 12 片 = 72s）已转码缓存，满窗停手不白烧 CPU；高优客户端 seek 或切清晰度时立即抢占中止无关预转码（已落盘分片保留）
-- **手动清晰度切换与 2C2G 默认推荐**：`GET /api/playback/sessions/:id` 对转码会话返回 `transcodeQualities`（`原画 / 高清 720p / 流畅 480p`，按片源实际分辨率过滤不放大）与 `defaultQuality`（2 核以下软解默认推荐 `720p`，高配/硬解默认 `source`）；播放器底部控制条支持房主与观众各自一键切换清晰度并持久化至 `localStorage`，切画质自动保留当前播放进度与播放状态且不向房间误广播 `pause/seek`；`ready` 会话的分片请求跳过 qB HTTP 与 MySQL 写入
+  （默认 24 片 = 144s，空闲超时 180s）已转码缓存，满窗停手不白烧 CPU；高优客户端 seek 或切清晰度时立即抢占中止无关预转码（已落盘分片保留）
+- **手动清晰度切换与 2C2G 默认推荐**：`GET /api/playback/sessions/:id` 对转码会话返回 `transcodeQualities`（`原画 / 高清 720p / 流畅 480p`，按片源实际分辨率过滤不放大）与 `defaultQuality`（2 核以下软解默认推荐 `720p`，片源本身 ≤720p 时自动落回 `source`，高配/硬解默认 `source`）；播放器底部控制条支持房主与观众各自一键切换清晰度并持久化至 `localStorage`，切画质自动保留当前播放进度与播放状态且不向房间误广播 `pause/seek`；`ready` 会话的分片请求跳过 qB HTTP 与 MySQL 写入
 - **多端平滑同步**（`usePlaybackSync`）：观众端按本地收到状态的单调时钟差计算目标进度（彻底规避电脑时钟偏差导致每 8s 误 seek），
-  `1.0s~3.5s` 小偏差通过 `1.08x / 0.92x` 倍速无感追平，仅超 `3.5s` 或暂停对齐时硬 seek；hls.js 前向缓冲提升至 45s、开启 `startFragPrefetch` 并内置 fatal error 就地恢复
+  `1.0s~3.5s` 小偏差通过 `1.08x / 0.92x` 倍速无感追平，仅超 `3.5s` 或暂停对齐时硬 seek；hls.js 前向缓冲提升至 150s（约 25 片，上限 240s / 150MB，已播 30s 自动回收）、开启 `startFragPrefetch` 并内置 fatal error 就地恢复
 - ⚠️ **分片必须保留连续时间戳**（批量路径 `-output_ts_offset`，单分片兜底 `-copyts`）。每段都从 0 开始会让 hls.js 认为第二段时间戳回退，表现出来就是「播到第一个分片末尾卡住」
 - 缓存目录 `PLAYBACK_HLS_CACHE_DIR`（默认系统 tmp），保留 `PLAYBACK_HLS_CACHE_TTL_HOURS`（默认 6 小时），每 30 分钟扫一次
 - 边下边播：请求到「尚未下载」的分片返回 503，hls.js 按 `fragLoadPolicy` 退避重试
@@ -168,7 +168,7 @@ PLAYBACK_TRANSCODE_CONCURRENCY=    # 留空自动：floor(cores/2)（2 核为 1�
 ```env
 PLAYBACK_HLS_SEGMENT=6                 # 分片时长（秒）
 PLAYBACK_HLS_BATCH_SEGMENTS=5          # 单次批量转码分片数（默认 5 片 = 30s）
-PLAYBACK_HLS_PREFETCH_SEGMENTS=12      # 后台前瞻预转码窗口（默认 12 片 = 72s，0=关闭）
+PLAYBACK_HLS_PREFETCH_SEGMENTS=24      # 后台前瞻预转码窗口（默认 24 片 = 144s，0=关闭）
 PLAYBACK_HLS_CACHE_DIR=                # 默认 <tmp>/anime-chat-hls
 PLAYBACK_HLS_CACHE_TTL_HOURS=6
 ```
