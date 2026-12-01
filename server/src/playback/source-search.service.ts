@@ -32,6 +32,100 @@ export type PlayCandidate = {
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 
+const CJK_RE = /[\u4e00-\u9fff\u3040-\u30ff]/;
+const SEASON_MARKER_RE =
+  /^(?:第?[一二三四五六七八九十\d]+[季期部篇话集]|最终季|完结篇|前篇|后篇|上篇|下篇|第[一二三四五六七八九十\d]+部分)$/;
+
+export function buildSearchKeyword(
+  keyword: string,
+  sc: Record<string, any> = {},
+): string {
+  const raw = (keyword || '').trim();
+  if (!raw) return '';
+
+  let cleaned = raw;
+  if (sc.searchRemoveSpecial !== false) {
+    cleaned = cleaned.replace(/剧场版|特别篇|OVA|OAD|SP/gi, ' ');
+  }
+
+  if (CJK_RE.test(cleaned)) {
+    const rawClauses = cleaned
+      .split(
+        /[，、。！？：；,!?·・~～—\-－_()（）【】\[\]「」『』《》〈〉\/\\|&\s]+/,
+      )
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const nonSeason = rawClauses.filter((s) => !SEASON_MARKER_RE.test(s));
+    const pool = nonSeason.length ? nonSeason : rawClauses;
+    const cjkPool = pool.filter((s) => CJK_RE.test(s) && s.length >= 2);
+    const pickFrom = cjkPool.length ? cjkPool : pool;
+    let best = '';
+    for (const part of pickFrom) {
+      if (part.length > best.length) best = part;
+    }
+    return best || raw;
+  }
+
+  const noBrackets = cleaned.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').trim();
+  const base = noBrackets || cleaned;
+  const normalized = base
+    .replace(/[^A-Za-z0-9\s.-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return normalized || raw;
+}
+
+/**
+ * 长中文分句（CJK 字符 ≥ 10）在可达站点主词 0 命中时的末尾短核降级，
+ * 用于绕开「所托」vs「委托」等译名差异；太短则返回 null。
+ */
+export function extractShortCoreKeyword(primaryClause: string): string | null {
+  const clause = (primaryClause || '').trim();
+  const cjkCount = (clause.match(/[\u4e00-\u9fff\u3040-\u30ff]/g) || []).length;
+  if (cjkCount < 10) return null;
+
+  let core = clause.slice(-6);
+  if (/^[的了到做在是和与给把被将为人向从]/.test(core)) {
+    core = clause.slice(-5);
+  }
+  if (core.length < 4 || core === clause) return null;
+  return core;
+}
+
+function longestCommonSubstringLength(a: string, b: string): number {
+  if (!a || !b) return 0;
+  let best = 0;
+  let prev = new Array(b.length + 1).fill(0) as number[];
+  for (let i = 1; i <= a.length; i++) {
+    const cur = new Array(b.length + 1).fill(0) as number[];
+    for (let j = 1; j <= b.length; j++) {
+      if (a[i - 1] === b[j - 1]) {
+        cur[j] = prev[j - 1] + 1;
+        if (cur[j] > best) best = cur[j];
+      }
+    }
+    prev = cur;
+  }
+  return best;
+}
+
+/** 站点条目名与目标标题是否足够相似（去标点、大小写后比较） */
+export function isSubjectNameMatch(
+  subjectName: string,
+  keyword: string,
+): boolean {
+  const norm = (value: string) =>
+    (value || '').toLowerCase().replace(/[^\w\u4e00-\u9fff\u3040-\u30ff]/g, '');
+  const a = norm(subjectName);
+  const b = norm(keyword);
+  // 名称没抓到时不拦，保持站点原有行为
+  if (!a || !b) return true;
+  if (a === b || a.includes(b) || b.includes(a)) return true;
+  const common = longestCommonSubstringLength(a, b);
+  // 至少 4 个连续字，且达到较短一方 40%，兼顾译名微差并拦截「你好世界」等短前缀撞车
+  return common >= Math.max(4, Math.min(a.length, b.length) * 0.4);
+}
+
 @Injectable()
 export class SourceSearchService {
   private readonly logger = new Logger(SourceSearchService.name);
@@ -196,21 +290,41 @@ export class SourceSearchService {
 
     try {
       if (entry.factoryId === 'rss') {
-        return await this.withTimeout(
-          this.searchRss(entry, keyword, ep),
+        let list = await this.withTimeout(
+          this.searchRss(entry, keyword, ep, keyword),
           timeout,
           `one-rss:${entry.name}`,
         );
+        if (!list.length) {
+          const clause = buildSearchKeyword(keyword, entry.searchConfig || {});
+          if (clause && clause !== keyword) {
+            list = await this.withTimeout(
+              this.searchRss(entry, clause, ep, keyword),
+              timeout,
+              `one-rss-clause:${entry.name}`,
+            );
+          }
+        }
+        if (!list.length && opts.altKeyword?.trim()) {
+          const alt = opts.altKeyword.trim();
+          list = await this.withTimeout(
+            this.searchRss(entry, alt, ep, alt),
+            timeout,
+            `one-rss-alt:${entry.name}`,
+          );
+        }
+        return list || [];
       }
       if (entry.factoryId === 'web-selector') {
         let list = await this.withTimeout(
-          this.searchWebSelector(entry, keyword, ep),
+          this.searchWebSelector(entry, keyword, ep, keyword),
           timeout,
           `one-web:${entry.name}`,
         );
         if ((!list || !list.length) && opts.altKeyword?.trim()) {
+          const alt = opts.altKeyword.trim();
           list = await this.withTimeout(
-            this.searchWebSelector(entry, opts.altKeyword.trim(), ep),
+            this.searchWebSelector(entry, alt, ep, alt),
             timeout,
             `one-web-alt:${entry.name}`,
           );
@@ -232,6 +346,7 @@ export class SourceSearchService {
     entry: ParsedMediaSourceEntry,
     keyword: string,
     episodeSort: number,
+    matchKeyword = keyword,
   ): Promise<PlayCandidate[]> {
     const sc = entry.searchConfig || {};
     const template = String(sc.searchUrl || '');
@@ -252,7 +367,7 @@ export class SourceSearchService {
       if (!uri.startsWith('magnet:') && !/^https?:\/\//i.test(uri)) continue;
 
       let score = 10;
-      score += this.titleKeywordScore(item.title, keyword);
+      score += this.titleKeywordScore(item.title, matchKeyword);
       const epScore = this.episodeScore(item.title, episodeSort);
       score += epScore;
 
@@ -347,12 +462,47 @@ export class SourceSearchService {
     entry: ParsedMediaSourceEntry,
     keyword: string,
     episodeSort: number,
+    matchKeyword = keyword,
   ): Promise<PlayCandidate[]> {
     const sc = entry.searchConfig || {};
-    const template = String(sc.searchUrl || '');
-    if (!template) return [];
+    const primary = this.buildSearchKeyword(keyword, sc);
+    if (!primary) return [];
 
-    const q = this.buildSearchKeyword(keyword, sc);
+    const first = await this.searchWebSelectorOnce(
+      entry,
+      primary,
+      matchKeyword,
+      episodeSort,
+    );
+    if (first.candidates.length || !first.reachable) {
+      return first.candidates;
+    }
+
+    const shortCore = extractShortCoreKeyword(primary);
+    if (!shortCore || shortCore === primary) {
+      return [];
+    }
+    const second = await this.searchWebSelectorOnce(
+      entry,
+      shortCore,
+      matchKeyword,
+      episodeSort,
+    );
+    return second.candidates;
+  }
+
+  private async searchWebSelectorOnce(
+    entry: ParsedMediaSourceEntry,
+    queryKeyword: string,
+    matchKeyword: string,
+    episodeSort: number,
+  ): Promise<{ candidates: PlayCandidate[]; reachable: boolean }> {
+    const sc = entry.searchConfig || {};
+    const template = String(sc.searchUrl || '');
+    if (!template) return { candidates: [], reachable: false };
+
+    const q = (queryKeyword || '').trim();
+    if (!q) return { candidates: [], reachable: false };
     // Animeko 用 path segment 编码，效果接近 encodeURIComponent
     const searchUrl = template.replace(/\{keyword\}/g, encodeURIComponent(q));
 
@@ -367,42 +517,39 @@ export class SourceSearchService {
       this.logger.debug(
         `web search ${entry.name}: ${e instanceof Error ? e.message : e}`,
       );
-      return [];
+      return { candidates: [], reachable: false };
     }
 
     if (this.looksLikeCaptcha(html, searchUrl)) {
       this.logger.debug(`web captcha blocked: ${entry.name}`);
-      return [];
+      return { candidates: [], reachable: false };
     }
 
     const subjects = this.selectSubjects(html, sc, searchUrl);
     if (!subjects.length) {
       this.logger.debug(`web no subjects: ${entry.name} q=${q}`);
-      return [];
+      return { candidates: [], reachable: true };
     }
 
     /*
-     * 站点搜索是模糊匹配，长中文标题哪怕只搜到前缀，也会带回一堆同前缀番剧
-     * （《你好，我是受心上人所托来做恋爱药的魔女。》→《你好世界》《祝你好运》）。
-     * 这里按「站点条目名 vs 目标标题」做相关性过滤；配置了 filterBySubjectName:false
-     * 的站点保持原行为。
+     * 站点搜索是模糊匹配，结合核心短词降级后会返回多部候选，
+     * 必须始终使用完整原标题 matchKeyword 做相关性过滤与打分，防止混入同名/同前缀它番。
      */
     const filtered =
       sc.filterBySubjectName === false
         ? subjects
         : subjects.filter((subject) =>
-            this.isSubjectNameMatch(subject.name, keyword),
+            this.isSubjectNameMatch(subject.name, matchKeyword),
           );
     if (!filtered.length) {
       this.logger.debug(`web subject filtered: ${entry.name} q=${q}`);
-      return [];
+      return { candidates: [], reachable: true };
     }
 
-    // 按名称匹配度选最佳条目（Animeko 有 filter；我们简化为打分）
     filtered.sort(
       (a, b) =>
-        this.titleKeywordScore(b.name, keyword) -
-        this.titleKeywordScore(a.name, keyword),
+        this.titleKeywordScore(b.name, matchKeyword) -
+        this.titleKeywordScore(a.name, matchKeyword),
     );
     // 只尝试前 2 个条目，避免超时
     const trySubjects = filtered.slice(0, 2);
@@ -436,7 +583,7 @@ export class SourceSearchService {
           subscriptionName: entry.subscriptionName,
           score:
             50 +
-            this.titleKeywordScore(subject.name, keyword) +
+            this.titleKeywordScore(subject.name, matchKeyword) +
             (ep.exact ? 30 : 0),
           headers: this.buildVideoHeaders(sc, ep.url),
           episodeSort,
@@ -450,7 +597,7 @@ export class SourceSearchService {
 
     // 搜索阶段不 resolve 直链，尽快把播放页/线路返回给前端点选；
     // 真实 m3u8/mp4 在 createFromStream → resolvePlayUrl 时再解析。
-    return out;
+    return { candidates: out, reachable: true };
   }
 
   /**
@@ -537,35 +684,7 @@ export class SourceSearchService {
   }
 
   private buildSearchKeyword(keyword: string, sc: Record<string, any>) {
-    const raw = (keyword || '').trim();
-    // 原始标题是否自带空白：决定 searchUseOnlyFirstWord 能不能用（见下）
-    const hadWhitespace = /\s/.test(raw);
-    let q = raw;
-    // Animeko: searchRemoveSpecial 删剧场版等标记，保留空格供 firstWord
-    if (sc.searchRemoveSpecial !== false) {
-      q = q
-        .replace(/剧场版|特别篇|OVA|OAD|SP/gi, ' ')
-        .replace(/[^\w一-鿿\s.-]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-    }
-    /*
-     * searchUseOnlyFirstWord 是为「日文标题 + 空格副标题」设计的。
-     * 中文标题本身没有空格，但标点清洗后会凭空多出空格：
-     * 《你好，我是受心上人所托来做恋爱药的魔女。》→「你好 我是…」→ 取第一个词得到
-     * 「你好」，于是搜出来全是《你好世界》《祝你好运》这类同前缀番剧。
-     * 所以只在原始标题本来就有空白、且首词不是短中文时才截断。
-     */
-    if (sc.searchUseOnlyFirstWord !== false && hadWhitespace) {
-      const first = q.split(/\s+/)[0];
-      const shortCjk = /^[\u4e00-\u9fff]{1,5}$/.test(first || '');
-      if (first && first.length >= 2 && !shortCjk) q = first;
-    }
-    // 中文长标题：把标点清洗留下的空格合并回整串，按完整标题搜索
-    if (!hadWhitespace && /[\u4e00-\u9fff]/.test(q)) {
-      q = q.replace(/\s+/g, '');
-    }
-    return q || raw;
+    return buildSearchKeyword(keyword, sc);
   }
 
   private buildVideoHeaders(sc: Record<string, any>, pageUrl: string) {
@@ -1121,34 +1240,7 @@ export class SourceSearchService {
 
   /** 站点条目名与目标标题是否足够相似（去标点、大小写后比较） */
   private isSubjectNameMatch(subjectName: string, keyword: string): boolean {
-    const norm = (value: string) =>
-      (value || '').toLowerCase().replace(/[^\w\u4e00-\u9fff]/g, '');
-    const a = norm(subjectName);
-    const b = norm(keyword);
-    // 名称没抓到时不拦，保持站点原有行为
-    if (!a || !b) return true;
-    if (a === b || a.includes(b) || b.includes(a)) return true;
-    const common = this.longestCommonSubstringLength(a, b);
-    // 至少 4 个连续字，且达到较短一方的一半，才算同一部；
-    // 「再见龙生，你好人生」与「你好，我是受心上人…」只共有「你好」→ 过滤
-    return common >= Math.max(4, Math.min(a.length, b.length) * 0.5);
-  }
-
-  private longestCommonSubstringLength(a: string, b: string): number {
-    if (!a || !b) return 0;
-    let best = 0;
-    let prev = new Array(b.length + 1).fill(0) as number[];
-    for (let i = 1; i <= a.length; i++) {
-      const cur = new Array(b.length + 1).fill(0) as number[];
-      for (let j = 1; j <= b.length; j++) {
-        if (a[i - 1] === b[j - 1]) {
-          cur[j] = prev[j - 1] + 1;
-          if (cur[j] > best) best = cur[j];
-        }
-      }
-      prev = cur;
-    }
-    return best;
+    return isSubjectNameMatch(subjectName, keyword);
   }
 
   private titleKeywordScore(title: string, keyword: string) {

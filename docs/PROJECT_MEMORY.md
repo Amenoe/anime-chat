@@ -78,6 +78,10 @@
 
 > 保留**根因、解决方案与可复用教训**；已被后续迭代取代的中间过程已合并精简。
 
+### 2026-12-01 · 搜源中文长标题分句降级与抽屉脏缓存修复
+- **中文长标题搜源失配与 `shortCore` 降级**：原 `buildSearchKeyword` 把中文标点清洗成空格后又 `replace(/\s+/g, '')` 拼回无标点整串（如 `你好，我是…` → `你好我是…`），导致带 `，` / `、` 的 MacCMS 站点 `LIKE '%...%'` 0 命中。改为按标点/季标记拆分后取最长中文分句；可达站点 0 命中且分句 ≥ 10 字时再以 `extractShortCoreKeyword`（末尾 5–6 字核心词）降级检索并用完整原标题过滤排序，防止混入无关番剧。
+- **前端抽屉脏缓存与改词重搜**：升级 `room-source-cache:v2:`，禁止将含 `error` 或 0 结果的搜索结果写入/读取 `sessionStorage` 与内存死缓存；`searchOneSource` 开启 `silentError` 并在行内给出友好错误提示，顶部新增关键词输入框支持「重搜 / 恢复默认」，修复 `openSearchDrawer` 残留「自动选源中…」状态；`vite.config.ts` 将 `localhost` 代理目标规范为 `127.0.0.1` 规避 macOS IPv6 `::1` 代理 500 风险。
+
 ### 2026-12-01 · 个人中心暮夜全景展厅改版（方案 C）与本地二次元默认头像
 - **视觉与资产**：新增本地静态压缩资产 `client/src/assets/images/default-avatar.jpg`（薄荷水手服看板娘，替代 [avatar.ts](file:///Users/rain/MyProject/AI_Teams/anime-chat/client/src/utils/avatar.ts) / `AppHeader.vue` / `App.vue` 的外部默认图 URL）与 `user-hero-banner.jpg`（暮夜星空放映室头图）。
 - **个人中心信息架构（`User.vue`）**：升级为「全景头图 Hero（头像点击裁剪 + 角色/游客标签 + 在看/想看/看完快捷统计 + 毛玻璃近 30 天上次续播浮卡）+ 全宽胶囊工具条 + 四大分区（我的追番 4 列海报展厅含过滤排序 / 最近播放 / 双栏资料与密码 / 数据源订阅）」；保留 `?tab=userinfo` 兼容映射至 `collection`。

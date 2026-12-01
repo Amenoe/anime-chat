@@ -107,7 +107,10 @@
       :creating="sourceCreating"
       :current-source-key="currentSourceKey"
       :title="drawerTitle"
+      :keyword="searchKeyword"
+      :default-keyword="animeTitle"
       @select="onSelectCandidate"
+      @search="onCustomSearch"
       @closed="onDrawerClosed"
     />
 
@@ -189,10 +192,12 @@ const {
   sourceSearching,
   sourceCreating,
   searchRows,
+  searchKeyword,
   currentSourceKey,
   drawerTitle,
   sourceStatusText,
   openSearchDrawer,
+  retrySearch,
   onPlayerError,
 } = sourceSearch
 
@@ -460,6 +465,10 @@ watch(
 
 function onSelectCandidate(c: PlayCandidate) {
   void sourceSearch.selectCandidate(c)
+}
+
+function onCustomSearch(keyword: string) {
+  retrySearch(keyword)
 }
 
 function onDrawerClosed() {

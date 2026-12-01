@@ -11,6 +11,11 @@ export default defineConfig(({ mode }) => {
   // 根据当前工作目录中的 `mode` 加载 .env 文件
   // 设置第三个参数为 '' 来加载所有环境变量，而不管是否有 `VITE_` 前缀。
   const env = loadEnv(mode, process.cwd())
+  // macOS 上 localhost 常优先解析到 ::1，后端监听 0.0.0.0 时会导致代理偶发 500
+  const proxyTarget = (env.VITE_SERVE_URL || '').replace(
+    /^http:\/\/localhost(?=:|$)/,
+    'http://127.0.0.1',
+  )
   return {
     base: env.VITE_BASE_URL, //项目根路径
     server: {
@@ -18,7 +23,7 @@ export default defineConfig(({ mode }) => {
       port: 8012,
       proxy: {
         '/api': {
-          target: env.VITE_SERVE_URL,
+          target: proxyTarget,
           changeOrigin: true,
           rewrite: (path) => path.replace(/^\/api/, '/api'),
         },

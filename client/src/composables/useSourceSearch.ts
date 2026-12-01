@@ -40,7 +40,8 @@ export function candidateKey(c: PlayCandidate) {
 const AUTO_PLAY_TIMEOUT = 10000
 
 /** 持久缓存 key：按番剧 + 集数，跨会话复用搜索结果 */
-const SOURCE_PERSIST_PREFIX = 'room-source-cache:v1:'
+const SOURCE_PERSIST_PREFIX = 'room-source-cache:v2:'
+const LEGACY_SOURCE_PERSIST_PREFIX = 'room-source-cache:v1:'
 
 export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
   const roomStore = useRoomStore()
@@ -69,8 +70,21 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
   const sourceCreating = ref(false)
   const searchRows = ref<SearchRow[]>([])
   const searchingEpisode = ref(0)
+  const searchKeyword = ref('')
   let searchToken = 0
   const searchCache = new Map<string, { rows: SearchRow[]; searching: boolean; token: number }>()
+
+  watch(
+    animeTitle,
+    (val, prev) => {
+      const next = (val || '').trim()
+      const prevTrimmed = (prev || '').trim()
+      if (!searchKeyword.value.trim() || searchKeyword.value.trim() === prevTrimmed) {
+        searchKeyword.value = next
+      }
+    },
+    { immediate: true },
+  )
 
   // ── 当前源标记（自动与手动共用） ────────────────────────────
   const currentSourceKey = ref('')
@@ -110,6 +124,8 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
   function loadPersistedRows(sort: number): SearchRow[] | null {
     try {
       sessionStorage.removeItem(SOURCE_PERSIST_PREFIX + legacyPersistKey(sort))
+      sessionStorage.removeItem(LEGACY_SOURCE_PERSIST_PREFIX + legacyPersistKey(sort))
+      sessionStorage.removeItem(LEGACY_SOURCE_PERSIST_PREFIX + persistKey(sort))
       const raw = sessionStorage.getItem(SOURCE_PERSIST_PREFIX + persistKey(sort))
       if (!raw) return null
       const parsed = JSON.parse(raw)
@@ -118,7 +134,15 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
         sessionStorage.removeItem(SOURCE_PERSIST_PREFIX + persistKey(sort))
         return null
       }
-      return Array.isArray(parsed.rows) ? parsed.rows : null
+      const rows = Array.isArray(parsed.rows) ? (parsed.rows as SearchRow[]) : null
+      if (!rows?.length) return null
+      const hasError = rows.some((r) => r.status === 'error')
+      const hasHits = rows.some((r) => r.status === 'done' && (r.candidates?.length ?? 0) > 0)
+      if (hasError || !hasHits) {
+        sessionStorage.removeItem(SOURCE_PERSIST_PREFIX + persistKey(sort))
+        return null
+      }
+      return rows
     } catch {
       return null
     }
@@ -126,10 +150,14 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
 
   function savePersistedRows(sort: number, rows: SearchRow[]) {
     try {
-      sessionStorage.setItem(
-        SOURCE_PERSIST_PREFIX + persistKey(sort),
-        JSON.stringify({ t: Date.now(), rows }),
-      )
+      const storageKey = SOURCE_PERSIST_PREFIX + persistKey(sort)
+      const hasError = rows.some((r) => r.status === 'error')
+      const hasHits = rows.some((r) => r.status === 'done' && (r.candidates?.length ?? 0) > 0)
+      if (hasError || !hasHits) {
+        sessionStorage.removeItem(storageKey)
+        return
+      }
+      sessionStorage.setItem(storageKey, JSON.stringify({ t: Date.now(), rows }))
     } catch {
       /* 存储不可用（隐私模式等）时忽略 */
     }
@@ -302,11 +330,36 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
     }
   }
 
-  async function startSearch(sort: number, opts?: { openDrawer?: boolean }) {
+  function formatSearchError(e: any): string {
+    const status = e?.response?.status
+    const msg = String(e?.response?.data?.message || e?.message || '')
+    if (status >= 500) return '服务端异常 (500)，可点击重搜'
+    if (e?.code === 'ECONNABORTED' || /timeout/i.test(msg)) return '请求超时'
+    return msg || '搜索失败'
+  }
+
+  async function startSearch(
+    sort: number,
+    opts?: { openDrawer?: boolean; keyword?: string; force?: boolean },
+  ) {
     searchingEpisode.value = sort
-    const keyword = (homeStore.animeDetail?.name_cn || homeStore.animeDetail?.name || '').trim()
+    const defaultKeyword = (
+      homeStore.animeDetail?.name_cn ||
+      homeStore.animeDetail?.name ||
+      ''
+    ).trim()
+    const rawInput =
+      opts?.keyword !== undefined ? opts.keyword : searchKeyword.value || defaultKeyword
+    const keyword = rawInput.trim() || defaultKeyword
+    if (opts?.keyword !== undefined || !searchKeyword.value.trim()) {
+      searchKeyword.value = keyword
+    }
+    const isCustomKeyword = Boolean(defaultKeyword && keyword !== defaultKeyword)
     const key = cacheKey(keyword, sort)
-    const cached = searchCache.get(key)
+    const cached = opts?.force ? undefined : searchCache.get(key)
+    const cachedHasError = Boolean(
+      cached && !cached.searching && cached.rows.some((r) => r.status === 'error'),
+    )
     console.log('[src-debug] startSearch', {
       sort,
       keyword,
@@ -314,6 +367,7 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
       hitMemory: !!cached,
       cachedSearching: cached?.searching,
       openDrawer: !!opts?.openDrawer,
+      force: !!opts?.force,
       currentEpisodeSort: currentEpisodeSort.value,
       playbackState: playbackState.value
         ? {
@@ -335,7 +389,7 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
       sourceCreating.value = false
     }
 
-    if (cached) {
+    if (cached && !cachedHasError) {
       // 僵尸缓存：搜索被更新的搜索打断且从未完成（rows 为空且 token 已过期），需重新发起
       if (!(cached.searching && !cached.rows.length && cached.token !== searchToken)) {
         searchRows.value = cached.rows
@@ -349,8 +403,8 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
       }
     }
 
-    // 会话外持久缓存（刷新 / 重新进房后直接展示，不重新搜索）
-    const persisted = !cached ? loadPersistedRows(sort) : null
+    // 会话外持久缓存仅用于默认番名，自定义关键词或强制重搜跳过持久缓存
+    const persisted = !opts?.force && !cached && !isCustomKeyword ? loadPersistedRows(sort) : null
     if (persisted && persisted.length) {
       /*
        * 站点列表必须与当前订阅对齐。之前这里直接展示持久缓存，结果
@@ -468,7 +522,7 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
                 searchConfig: row.searchConfig,
                 keyword,
                 episodeSort: sort,
-                altKeyword: homeStore.animeDetail?.name,
+                altKeyword: isCustomKeyword ? undefined : homeStore.animeDetail?.name,
                 subscriptionName: row.subscriptionName,
               })) || []
             if (token !== searchToken) return
@@ -487,7 +541,7 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
             }
           } catch (e: any) {
             if (token !== searchToken) return
-            patchRow(i, { status: 'error', error: e?.message || '搜索失败' })
+            patchRow(i, { status: 'error', error: formatSearchError(e) })
             searchCache.set(key, {
               rows: searchRows.value,
               searching: true,
@@ -505,7 +559,7 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
               searching: false,
               token,
             })
-            savePersistedRows(sort, searchRows.value)
+            if (!isCustomKeyword) savePersistedRows(sort, searchRows.value)
             if (autoMode.value) void drainAutoQueue()
           }
         })
@@ -517,15 +571,24 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
             searching: false,
             token,
           })
-          savePersistedRows(sort, searchRows.value)
+          if (!isCustomKeyword) savePersistedRows(sort, searchRows.value)
           if (autoMode.value) void drainAutoQueue()
         }
       }
     })()
   }
 
+  function retrySearch(customKeyword?: string) {
+    stopAutoMode()
+    autoStatus.value = ''
+    autoPlayingUri.value = ''
+    const sort = searchingEpisode.value || currentEpisodeSort.value || 1
+    void startSearch(sort, { keyword: customKeyword, force: true })
+  }
+
   function openSearchDrawer() {
     stopAutoMode()
+    autoStatus.value = ''
     autoPlayingUri.value = ''
     const sort = currentEpisodeSort.value || 1
     console.log('[src-debug] openSearchDrawer', {
@@ -674,6 +737,8 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
     sourceCreating,
     searchRows,
     searchingEpisode,
+    searchKeyword,
+    animeTitle,
     currentSourceKey,
     autoMode,
     autoPlayingUri,
@@ -682,6 +747,7 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
     drawerTitle,
     sourceStatusText,
     openSearchDrawer,
+    retrySearch,
     beginAutoSelect,
     selectCandidate: (c: PlayCandidate) => selectCandidate(c),
     onPlayerError,

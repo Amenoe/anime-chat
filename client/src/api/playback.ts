@@ -118,6 +118,8 @@ export function searchOneSource(data: {
     url: '/playback/search-one',
     data,
     timeout: 30000,
+    // 单站点异常已在抽屉对应行内联展示，避免并发报错连弹全局通知
+    silentError: true,
   })
 }
 
