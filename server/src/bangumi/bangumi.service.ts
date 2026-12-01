@@ -549,6 +549,8 @@ export class BangumiService {
         this.hotBucketsCache = { buckets, fetchedAt: Date.now() };
       } else if (this.hotBucketsCache) {
         return this.hotBucketsCache.buckets;
+      } else {
+        throw new BadGatewayException('Bangumi 热门推荐获取失败，请稍后重试');
       }
 
       return buckets;

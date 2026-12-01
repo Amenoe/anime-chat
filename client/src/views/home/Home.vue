@@ -2,7 +2,14 @@
   <div id="home" class="page">
     <RecentPlay v-if="recentList.length" :list="recentList" />
     <LiveRooms v-if="liveRooms.length" :list="liveRooms" />
-    <HomeList title="热门推荐" :list-data="hots" :loading="hotsLoading" />
+    <HomeList
+      title="热门推荐"
+      :list-data="hots"
+      :loading="hotsLoading"
+      empty-text="暂无热门推荐，稍后再来看看吧~"
+      retryable
+      @retry="homeStore.fetchHotAction()"
+    />
     <WeeklyTimeline :calendar-data="calendar" :loading="calendarLoading" />
   </div>
 </template>

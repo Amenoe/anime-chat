@@ -9,6 +9,8 @@ import { TransformInterceptor } from './core/interceptor/transform.interceptor';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // 禁用 JSON API 的弱 ETag，避免高频轮询/切回首页触发 304 Not Modified
+  app.set('etag', false);
   app.setGlobalPrefix('api');
 
   // 优先服务源码 public（开发上传头像落盘路径），其次 dist/public

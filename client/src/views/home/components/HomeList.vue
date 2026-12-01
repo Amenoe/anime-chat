@@ -14,7 +14,7 @@
         <div class="anime-card__skeleton-name skeleton-line" />
       </div>
     </div>
-    <div v-else ref="gridRef" class="home-list__grid">
+    <div v-else-if="visibleList.length" ref="gridRef" class="home-list__grid">
       <div
         v-for="item in visibleList"
         :key="item.id"
@@ -45,12 +45,25 @@
         </div>
       </div>
     </div>
+    <div v-else class="home-list__empty">
+      <img
+        class="home-list__empty-mascot"
+        :src="emptyFishingMascot"
+        alt="暂无数据的二次元看板娘插画"
+        loading="lazy"
+      />
+      <p class="home-list__empty-text">{{ emptyText }}</p>
+      <button v-if="retryable" type="button" class="home-list__retry" @click="emit('retry')">
+        重新加载
+      </button>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import type { IBangumiSubject } from '@/api/types'
 import type { PropType } from 'vue'
+import emptyFishingMascot from '@/assets/images/empty-fishing-mascot.png'
 import { bangumiImage } from '@/utils/bangumi-image'
 
 const router = useRouter()
@@ -68,7 +81,17 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  emptyText: {
+    type: String,
+    default: '暂无推荐数据',
+  },
+  retryable: {
+    type: Boolean,
+    default: false,
+  },
 })
+
+const emit = defineEmits<{ retry: [] }>()
 
 const gridRef = ref<HTMLElement>()
 const cols = ref(5)
@@ -158,6 +181,55 @@ const animeClick = (id: number) => {
     grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
     gap: 16px;
   }
+
+  &__empty {
+    padding: 28px 20px;
+    border-radius: 12px;
+    background: var(--aside-bg-color);
+    border: 1px dashed var(--el-border-color);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    text-align: center;
+  }
+
+  &__empty-mascot {
+    width: 148px;
+    max-width: 100%;
+    height: auto;
+    border-radius: 12px;
+    object-fit: contain !important;
+    user-select: none;
+  }
+
+  &__empty-text {
+    margin: 0;
+    font-size: 13px;
+    color: var(--font-unactive-color);
+  }
+
+  &__retry {
+    border: none;
+    border-radius: 8px;
+    padding: 8px 18px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    background: var(--primary-color);
+    color: var(--on-primary);
+    transition: opacity 0.2s, transform 0.2s;
+
+    &:hover {
+      opacity: 0.9;
+      transform: translateY(-1px);
+    }
+  }
+}
+
+:global(html[data-theme='light']) .home-list__empty-mascot {
+  mix-blend-mode: multiply;
 }
 
 .anime-card {

@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Controller,
   Get,
+  Header,
   Param,
   ParseIntPipe,
   Query,
@@ -22,16 +23,19 @@ export class BangumiController {
   constructor(private readonly bangumiService: BangumiService) {}
 
   @Get('calendar')
+  @Header('Cache-Control', 'no-store')
   getCalendar() {
     return this.bangumiService.getCalendar();
   }
 
   @Get('hot')
+  @Header('Cache-Control', 'no-store')
   getHot(@Query() query: HotQueryDto) {
     return this.bangumiService.getHot(query.limit ?? 24);
   }
 
   @Get('subjects/:id')
+  @Header('Cache-Control', 'no-store')
   getSubject(@Param('id', ParseIntPipe) id: number) {
     if (id <= 0) {
       throw new BadRequestException('条目 ID 必须为正整数');
@@ -40,6 +44,7 @@ export class BangumiController {
   }
 
   @Get('subjects/:id/episodes')
+  @Header('Cache-Control', 'no-store')
   getSubjectEpisodes(
     @Param('id', ParseIntPipe) id: number,
     @Query() query: EpisodesQueryDto,

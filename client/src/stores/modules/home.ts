@@ -18,11 +18,22 @@ export const useHomeStore = defineStore('home', () => {
   const episodes = ref<IBangumiEpisode[]>([])
   const anime_id = ref<number>()
 
+  async function fetchHotAction() {
+    hotsLoading.value = true
+    try {
+      const hotData = await getHotAnime(24)
+      hots.value = hotData.data ?? []
+    } catch {
+      // 保留现有列表；首次为空时维持 [] 以展示空状态占位符
+    } finally {
+      hotsLoading.value = false
+    }
+  }
+
   async function homeDataAction() {
     // 两个接口各自完成就渲染，互不阻塞：
     // 反代链路上「热门推荐」（POST 搜索、无法缓存）通常比「每日放送」（GET、可缓存）慢，
     // 用 Promise.all 等最慢的那个会让整屏空白到几十秒。
-    hotsLoading.value = true
     calendarLoading.value = true
 
     const calendarTask = getCalendarData()
@@ -39,14 +50,7 @@ export const useHomeStore = defineStore('home', () => {
         calendarLoading.value = false
       })
 
-    const hotTask = getHotAnime(24)
-      .then((hotData) => {
-        hots.value = hotData.data ?? []
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        hotsLoading.value = false
-      })
+    const hotTask = fetchHotAction()
 
     // 只等待完成，不因单个失败影响另一个
     await Promise.allSettled([calendarTask, hotTask])
@@ -98,6 +102,7 @@ export const useHomeStore = defineStore('home', () => {
     anime_id,
     detailLoading,
     detailError,
+    fetchHotAction,
     homeDataAction,
     detailDataAction,
     loadAnimeData,

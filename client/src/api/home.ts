@@ -16,7 +16,11 @@ function isNotFoundError(err: unknown): boolean {
 
 export function getCalendarData(): Promise<ICalendarItem[]> {
   return request
-    .get<ICalendarItem[]>({ url: '/bangumi/calendar' })
+    .get<ICalendarItem[]>({
+      url: '/bangumi/calendar',
+      timeout: 25000,
+      silentError: true,
+    })
     .catch(() => bangumiRequest.get<any, ICalendarItem[]>('/calendar'))
 }
 
@@ -25,13 +29,21 @@ export function getHotAnime(limit = 24, offset = 0): Promise<IBangumiSearchResul
     .get<{ data: IBangumiSubject[]; hourSeed?: string }>({
       url: '/bangumi/hot',
       params: { limit },
+      timeout: 25000,
+      silentError: true,
     })
-    .then((res) => ({
-      total: res.data?.length ?? 0,
-      limit,
-      offset,
-      data: res.data ?? [],
-    }))
+    .then((res) => {
+      const list = res.data ?? []
+      if (!list.length) {
+        throw new Error('empty hot anime list')
+      }
+      return {
+        total: list.length,
+        limit,
+        offset,
+        data: list,
+      }
+    })
     .catch(() =>
       bangumiRequest.post<any, IBangumiSearchResult>(
         '/v0/search/subjects',
