@@ -39,7 +39,7 @@ export const useHomeStore = defineStore('home', () => {
         calendarLoading.value = false
       })
 
-    const hotTask = getHotAnime()
+    const hotTask = getHotAnime(24)
       .then((hotData) => {
         hots.value = hotData.data ?? []
       })

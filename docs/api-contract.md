@@ -111,20 +111,24 @@ Body（仅允许）：`{ "username", "password", "nickname", "avatar?" }`
 首尾空白会被裁掉；空格、标点、颜文字、emoji 均可。规则实现见 `server/src/user/nickname.ts`，
 前端同款校验在 `client/src/utils/nickname.ts`。
 
+### GET `/api/user/danmaku-settings` / PATCH `/api/user/danmaku-settings` — JWT
+
+读写当前用户的弹幕偏好设置（须声明在 `:id` 路由之前，避免 `"danmaku-settings"` 被 `:id` 吞掉）。
+
 ### GET `/api/user/:id` — JWT
 
 返回用户公开信息（无 password）。
 
-### PATCH `/api/user/:id` — JWT（**仅本人**，否则 403）
+### PATCH `/api/user/:id` — JWT（**本人或 root**，否则 403）
 
 可改：`nickname`、`password`、`avatar`（不可改 `role` / `username`）。
 `password` 需 ≥6 位且含字母与数字；仅当 body 含 `password` 时才 hash。
 
-### DELETE `/api/user/:id` — JWT（**仅本人**，否则 403）
+### DELETE `/api/user/:id` — JWT（**本人或 root**，否则 403）
 
-删号并作废该用户全部 refreshToken。
+级联清理账号（见 §7.3）并作废该用户全部 refreshToken。
 
-### PATCH `/api/user/status/:id` — JWT（**仅本人**）
+### PATCH `/api/user/status/:id` — JWT（**本人或 root**，否则 403）
 
 Body：`{ "status": 0 | 1 }`
 
@@ -151,6 +155,7 @@ Body：`{ "status": 0 | 1 }`
 | bangumi_id | int | Bangumi subject id |
 | status | enum | `wish` 想看 / `watching` 在看 / `done` 看完 |
 | title / name_cn / cover | varchar nullable | 展示冗余 |
+| watched_episode / total_episodes | int nullable | 已看集数与总集数 |
 | create_time / update_time | datetime | |
 
 唯一约束：`(user_id, bangumi_id)`
@@ -163,12 +168,29 @@ Body：`{ "status": 0 | 1 }`
 | GET `/api/user-anime` — JWT | 查列表，`?status=` 过滤，按 update_time 倒序 |
 | GET `/api/user-anime/:bangumiId` — JWT | 查单条，无则 `data: null` |
 
-### 3.1 公开放映室与建房补充
+### 3.1 放映室 / 点播室接口
 
 | 接口 | 说明 |
 | --- | --- |
 | `GET /api/rooms/public?limit=&q=` — **公开无需 JWT** | 公开放映室大厅列表；仅返回 `anime_id > 0` 且 `is_public = 1` 的放映室（私人点播室永不露出），`limit` 收敛到 `1..50`（默认 `20`），`q` 按房间名/`playback_title` LIKE（`!` 转义）过滤；返回 `{ group_id, season_id, anime_id, group_name, cover, playback_status, playback_episode_sort, playback_title, host_user_id, host_nickname, host_avatar, online_count, create_time }[]`，按在线人数、播放中状态、创建时间倒序排列 |
-| `POST /api/rooms` — JWT | 新建放映室；除 `anime_id`/`episode_id?`/`episode_sort?`/`group_name?` 外，支持可选 `cover?`（最长 512 字符）供大厅/首页卡片展示 |
+| `GET /api/rooms?anime_id=&episode_sort=` — JWT | 按番剧（可选集数）列出活跃放映室 |
+| `POST /api/rooms` — JWT | 新建放映室；支持 `anime_id`、`episode_id?`、`episode_sort?`、`group_name?`、`cover?`（最长 512 字符） |
+| `POST /api/rooms/vod` — JWT | 新建私人点播室（`anime_id = 0`，`{ name? }`，不进公开列表） |
+| `GET /api/rooms/by-key/:seasonId` — JWT | 按房间业务 key 查房间信息，不存在返回 404 |
+
+### 3.2 聊天媒体接口
+
+| 接口 | 说明 |
+| --- | --- |
+| `POST /api/chat/media` — JWT | `multipart/form-data`，字段名 `file`，≤ 10MB（图片/语音）；落盘到 `server/uploads/chat`（定时按 `CHAT_MEDIA_TTL_DAYS` 清理，默认 7 天），返回 `/api/chat/media/<uuid>.<ext>` |
+| `GET /api/chat/media/:filename` — **公开无需 JWT** | 只读返回聊天图片/语音（`<img>`/`<audio>` 无法携带 JWT），按扩展名设 `Content-Type` 与长期缓存 |
+
+### 3.3 首页 Bangumi 聚合接口（公开无需 JWT）
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /api/bangumi/calendar` | 每日放送聚合（后台缓存 60 分钟，过期先返旧值再异步刷新）：在 Bangumi `/calendar` 基础上补充 `air_time`（北京时间 `HH:MM`，源自 `bangumi-data`）、`latest_episode`、`episode_text`（`第XX话` / `本周停更` / `即将开播` / `全X话`）与 `is_paused` |
+| `GET /api/bangumi/hot?limit=` | 按小时轮换热门推荐（`limit` 范围 `1..40`，默认 `24`）：从当季热门、近三年高分、经典高热三类混合池按 `Asia/Shanghai` 小时种子确定性抽样去重，返回 `{ data, hourSeed }` |
 
 ## 4. AI 助手（2026-09-21 新增）
 
@@ -197,45 +219,20 @@ Body：`{ "status": 0 | 1 }`
 | `X-Conversation-Id` | 本轮所属会话 id。**新建会话时前端必须读它**，否则无法续聊 |
 | `X-Accel-Buffering` | `no`（避免 nginx 缓冲导致「一次性吐出」而非流式） |
 
-SSE 事件（与 anime-ai 的协议一致，见 `AI.md` §2.2）：
+SSE 事件格式（`text-delta` / `tool-call` / `tool-result` / `usage` / `error` / `done`）的权威定义见 [`AI.md`](./AI.md) §2.2。
+注意 `data:` 后无空格且恒为单行 JSON，前端解析需同时兼容 `data:x` 与 `data: x`。
+
+### 话题范围守卫（SSE 契约）
+
+`anime-ai` 在调模型前拦截明显越界提问（判定规则见 [`AI.md`](./AI.md) §2.4）。**拒答走正常 HTTP 200 SSE 流，不发 `event:error`**，前端无需额外分支：
 
 ```
-event:text-delta    data:{"text":"..."}
-event:tool-call     data:{"name":"browse_anime","args":{...}}
-event:tool-result   data:{"name":"browse_anime","failed":false,"subjects":[{"id":…,"nameCn":…}]}
-event:usage         data:{"promptTokens":…,"completionTokens":…}
-event:error         data:{"message":"..."}
-event:done          data:{"conversationId":"...","finishReason":"STOP","model":"deepseek-flash"}
-```
-
-⚠️ `data:` 后**没有空格**；`data` 恒为单行 JSON。前端解析要兼容 `data:x` 与 `data: x` 两种写法。
-
-### 话题范围守卫（2026-09-22 新增，anime-ai 侧）
-
-anime-ai 在**调用模型之前**判断用户输入是否属于动漫话题，明显越界的直接回绝。
-判定规则与设计取舍见 `anime-ai` 的 `TopicScopeGuard`。
-
-**拒答走正常 SSE 流，不是错误**，前端不需要为它写任何新分支：
-
-```
-event:text-delta    data:{"text":"我只能聊动漫相关的话题～…"}   ← 单条，完整文案
+event:text-delta    data:{"text":"我只能聊动漫相关的话题～…"}
 event:usage         data:{"promptTokens":0,"completionTokens":0,"totalTokens":0}
 event:done          data:{"conversationId":"...","finishReason":"SCOPE_REJECTED","model":null}
 ```
 
-三处要点：
-
-- **HTTP 200 + 不出现 `event:error`**。拒答是正常业务结果，不是故障 ——
-  用 4xx 的话前端只有一套「出错了」的展示，网关还会把它记成 `status=error` 的埋点。
-- **`finishReason` 是新增取值 `SCOPE_REJECTED`**（原先只有模型给的 `STOP` 等）。
-  它让看板能把「被守卫拦下」与「模型正常回答」分开统计，进而评估命中率与误伤率。
-  前端忽略未知 finishReason，所以这是向后兼容的。
-- **`model` 为 `null`**：这一轮没有调用任何模型。三个 token 字段也都是 0 ——
-  这正是前置拦截省下成本的地方。
-
-边界（重要）：守卫是**保守的**（白名单优先 + 黑名单兜底，拒答需要正面证据），
-不确定时放行。因此像「翻译一下命运石之门」这类不带任何载体词的动漫相关请求会**放行**，
-再由系统提示词那层礼貌拒答 —— 这是**刻意的分层**，不是漏判。
+`finishReason="SCOPE_REJECTED"`、`model=null`、token 全 0，网关将其记为 `status=ok`，不污染看板错误率。
 
 错误（发生在写 SSE 头**之前**，所以是普通 JSON 信封）：
 
@@ -435,8 +432,8 @@ UPDATE `user` SET role = 'root' WHERE username = '你的用户名';
 `user` 表新增两列：`disabled_at datetime NULL`（**NULL 即正常**，非空既判真假又记录时间）、
 `disabled_reason varchar(255)`。
 
-**刻意不复用 `status`**：那是**在线状态**（登录置 1、`User.vue` 离开置 0）。
-复用会让「用户关掉页面」显示成「已封禁」。
+**刻意不复用 `status`**：那是**在线状态**（登录置 1、退出登录置 0）。
+复用会让「离线」显示成「已封禁」。
 
 **即时失效靠三个拦截点，缺一不可**：
 ① `JwtStrategy.validate` 查到 user 后判 `disabled_at`（该方法**本就每请求查库**，
@@ -483,9 +480,8 @@ MinIO 头像（best-effort，失败只记日志不阻断 —— 账号都删了�
 
 ### 7.5 审计
 
-写操作一律写 `admin_audit_log`，**且审计失败会让操作一起失败**（与埋点相反，见 `schema.sql` 注释）。
-`action` 取值：`user.ban` / `user.role` / `user.password` / `user.delete`
-（后续还有 `ai.read` / `track.export` / `config.update`）。
+写操作与敏感只读操作一律写 `admin_audit_log`，**且审计失败会让操作一起失败**（与埋点相反，见 `schema.sql` 注释）。
+`action` 取值：`user.ban` / `user.role` / `user.password` / `user.delete` / `ai.read` / `track.export` / `config.update`。
 `detail` 记「改了什么、从什么变成什么」，**绝不写密码或令牌明文**。
 
 

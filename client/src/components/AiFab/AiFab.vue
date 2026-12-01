@@ -304,40 +304,34 @@ function openLogin() {
 
 <style scoped lang="less">
 /*
- * 不做成圆形头像：这里是一个**透明立绘**（像桌面挂件那样立在页面角上），
- * 所以没有背景、没有边框、没有圆角，投影用 drop-shadow 沿人物轮廓走而不是方形阴影。
- *
- * 位移用独立的 translate、缩放用独立的 scale —— 这样 hover 的抬升与点击回弹
- * 可以同时生效，不会因为都在 transform 里而互相覆盖（动画期间 hover 位移被吃掉）。
+ * 透明立绘挂件：无背景/边框，用 drop-shadow 沿人物轮廓投影；
+ * 独立声明 translate / scale，避免与按压回弹的 transform 冲突。
  */
 .ai-fab {
   position: fixed;
-  right: 16px;
-  bottom: 4px;
+  right: 10px;
+  bottom: 8px;
   z-index: 1800;
-  width: 128px;
-  height: 128px;
+  width: 88px;
+  height: 88px;
   padding: 0;
   cursor: pointer;
   background: transparent;
   border: 0;
-  // 触摸端消除点击延迟与双击缩放，否则手机上按下去会有明显的「不跟手」
+  // 触摸端消除点击延迟与双击缩放
   touch-action: manipulation;
   translate: 0 0;
   scale: 1;
-  // 纵向缩放一律以底边为原点：按下压扁与回弹都保持底部不动
+  // 纵向缩放以底边为原点，按压与回弹保持底部不动
   transform-origin: bottom;
   filter: drop-shadow(0 8px 14px rgb(0 0 0 / 35%));
   transition: translate 0.22s ease, scale 0.22s ease, filter 0.22s ease;
 
-  // &:hover {
-  //   translate: 0 -5px;
-  //   scale: 1.04;
-  //   filter: drop-shadow(0 16px 24px rgb(104 198 189 / 45%));
-  // }
+  &:hover {
+    translate: 0 -4px;
+    scale: 1.07;
+  }
 
-  // 按下即时变形（松开后由 --pop 回弹）：
-  // 以底边为原点，高度压扁、宽度向两侧撑开，底部位置不动
   &:active {
     transform: scale(1.07, 0.88);
     transition: transform 0.08s ease-out;
@@ -347,22 +341,15 @@ function openLogin() {
     display: block;
     width: 100%;
     height: 100%;
-    // ⚠️ 全局 `assets/css` 里有 `#app img { object-fit: cover }`，
-    // 是 ID 选择器，优先级压过任何 class 规则 —— 不加 !important 这里永远不生效。
-    // 立绘必须完整显示、不能被裁切，所以显式提权。
+    // 全局 `#app img { object-fit: cover }` 权重更高，必须 !important 才能完整显示立绘
     object-fit: contain !important;
     user-select: none;
-    // 点击必须落在 button 上，否则 v-track 与 click 都拿不到
+    // 点击落在 button 上，确保 v-track 与 click 正常触发
     pointer-events: none;
   }
 }
 
-/*
- * 回弹：从按压后的「扁、宽」回到原大小。
- *
- * 明确只回到 1，不做「先放大再缩小」的过冲 —— 用户要的是弹性落定，
- * 不是果冻过冲。弹性感来自曲线的前快后慢，以及宽度先回正、高度稍后跟上。
- */
+/* 回弹：从按压形变回到 1，刻意不做过冲放大 */
 @keyframes fab-pop {
   0% {
     transform: scale(1.07, 0.88);
@@ -379,26 +366,22 @@ function openLogin() {
   animation: fab-pop 0.46s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/*
- * 小屏适配：立绘缩小并贴近角落。
- * 128px 在手机上会占掉右下角相当一块可点区域，而那里的内容（卡片、播放控件）
- * 本来就更挤 —— 宁可让它小一点，也别挡住用户要点的东西。
- */
+/* 小屏缩小立绘，减少右下角遮挡 */
 @media (max-width: 768px) {
   .ai-fab {
-    right: 10px;
+    right: 8px;
     bottom: 8px;
-    width: 96px;
-    height: 96px;
+    width: 72px;
+    height: 72px;
   }
 }
 
 @media (max-width: 480px) {
   .ai-fab {
-    right: 8px;
+    right: 6px;
     bottom: 6px;
-    width: 80px;
-    height: 80px;
+    width: 64px;
+    height: 64px;
   }
 }
 

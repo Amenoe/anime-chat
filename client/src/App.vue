@@ -18,17 +18,35 @@
           <span>{{ name }}</span>
         </a>
       </nav>
+      <button
+        type="button"
+        class="mobile-nav__theme"
+        :title="isDark ? '切换为亮色主题' : '切换为暗色主题'"
+        :aria-label="isDark ? '切换为亮色主题' : '切换为暗色主题'"
+        @click="toggleTheme"
+      >
+        <el-icon><Sunny v-if="isDark" /><Moon v-else /></el-icon>
+      </button>
       <el-avatar class="mobile-nav__avatar" :size="28" :src="avatarUrl" @click="onAvatarClick" />
     </header>
     <!-- 桌面端：左侧边栏 -->
     <aside v-if="!isMobile" class="app-container__aside" :class="{ hide: !asideVisible }">
-      <div
-        class="switch"
-        :title="asideVisible ? '隐藏' : '展开'"
+      <button
+        type="button"
+        class="aside-toggle"
+        :class="{ collapsed: !asideVisible }"
+        :title="asideVisible ? '收起侧边栏' : '展开侧边栏'"
+        :aria-label="asideVisible ? '收起侧边栏' : '展开侧边栏'"
         @click="asideVisible = !asideVisible"
-      ></div>
-      <b v-show="asideVisible" class="animate__jello">{{ WEB_NAME }}</b>
-      <AppAsideBar v-show="asideVisible" :side-list="sideList" />
+      >
+        <el-icon class="aside-toggle__icon"><ArrowLeft /></el-icon>
+      </button>
+      <div class="aside-content">
+        <div class="aside-track">
+          <b class="animate__jello">{{ WEB_NAME }}</b>
+          <AppAsideBar :side-list="sideList" />
+        </div>
+      </div>
     </aside>
     <main class="app-container__main" :class="{ 'app-container__main--mobile': isMobile }">
       <AppRouter />
@@ -50,15 +68,18 @@ import AppConfirmHost from '@/components/AppConfirm/AppConfirmHost.vue'
 import AiFab from '@/components/AiFab/AiFab.vue'
 import LoginDialog from '@/components/Login/LoginDialog.vue'
 import RegisterDialog from '@/components/Login/RegisterDialog.vue'
+import { ArrowLeft, Moon, Sunny } from '@element-plus/icons-vue'
 import { useRouteStore } from '@/stores/modules/route'
 import { useLoginStore } from '@/stores/modules/login'
 import { resolveAvatarUrl } from '@/utils/avatar'
 import { useLeaveRoomGuard } from '@/composables/useLeaveRoomGuard'
+import { useTheme } from '@/composables/useTheme'
 
 const WEB_NAME = import.meta.env.VITE_APP_TITLE
 const routeStore = useRouteStore()
 const loginStore = useLoginStore()
 const { guardLeaveRoom } = useLeaveRoomGuard()
+const { isDark, toggleTheme } = useTheme()
 /*
  * 必须包一层 computed，不能写成 `const sideList = routeStore.routeList`：
  * Pinia 在那个写法下返回的是**当时的数组快照**，routeList 现在是按 role 计算的，
@@ -145,6 +166,8 @@ onUnmounted(() => mq.removeEventListener('change', onMqChange))
   background: var(--bg-color);
   color: var(--font-color);
   &__aside {
+    position: relative;
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
     width: 280px;
@@ -154,43 +177,81 @@ onUnmounted(() => mq.removeEventListener('change', onMqChange))
     padding-left: @frameTop;
     box-sizing: border-box;
     animation: slide-in @slideDruation forwards;
-    transition: all 0.25s;
+    transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+
     &.hide {
       width: 80px;
+
+      .aside-track {
+        opacity: 0;
+        transform: translateX(-16px);
+        pointer-events: none;
+        transition: opacity 0.14s ease, transform 0.2s ease;
+      }
     }
-    & > b {
-      display: flex;
-      justify-content: center;
-      align-items: center;
+
+    .aside-content {
+      flex: 1;
       width: 100%;
-      aspect-ratio: 2/1;
-      font-size: 30px;
-      animation-duration: 1.25s;
-      animation-delay: @slideDruation;
+      min-width: 0;
+      overflow: hidden;
     }
-    .switch {
+
+    .aside-track {
+      width: 240px;
+      box-sizing: border-box;
+      transition: opacity 0.22s ease 0.06s, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+
+      & > b {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        width: 100%;
+        padding-right: 16px;
+        box-sizing: border-box;
+        aspect-ratio: 2/1;
+        font-size: 30px;
+        white-space: nowrap;
+        animation-duration: 1.25s;
+        animation-delay: @slideDruation;
+      }
+    }
+
+    .aside-toggle {
       position: absolute;
-      top: 0;
-      right: 8px;
-      bottom: 0;
-      margin: auto 0;
-      width: 20px;
-      height: 100px;
+      top: 50%;
+      right: 7px;
+      transform: translateY(-50%);
+      z-index: 3;
+      width: 26px;
+      height: 42px;
+      padding: 0;
+      border-radius: 10px;
+      border: 1px solid var(--el-border-color-light);
+      background: var(--surface-weak);
+      color: var(--font-unactive-color);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       cursor: pointer;
-      &::before {
-        .mask(1,var(--font-color));
-        right: 0;
-        margin: 0 auto;
-        width: 5px;
-        height: 100%;
-        border-radius: 20px;
-        opacity: 0.6;
-        transition: all 0.25s;
+      transition: color 0.2s, border-color 0.2s, background-color 0.2s;
+
+      &:hover {
+        color: var(--primary-color);
+        border-color: var(--primary-color);
+        background: rgba(104, 198, 189, 0.14);
       }
-      &:hover::before {
-        opacity: 0.8;
+
+      &__icon {
+        font-size: 13px;
+        transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      &.collapsed .aside-toggle__icon {
+        transform: rotate(180deg);
       }
     }
+
     @keyframes slide-in {
       from {
         transform: translateX(-100%);
@@ -208,11 +269,13 @@ onUnmounted(() => mq.removeEventListener('change', onMqChange))
      */
     --main-radius: var(--df-radius);
     margin-top: @frameTop;
+    margin-right: @frameTop;
     margin-bottom: @frameTop;
     box-sizing: border-box;
     height: calc(100% - @frameTop * 2);
     border-radius: var(--main-radius);
     flex: 1;
+    min-width: 0;
     overflow: hidden;
     position: relative;
     opacity: 0;
@@ -294,6 +357,28 @@ onUnmounted(() => mq.removeEventListener('change', onMqChange))
     &.router-link-exact-active {
       color: var(--primary-color);
       background: rgba(104, 198, 189, 0.12);
+    }
+  }
+
+  &__theme {
+    flex-shrink: 0;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid var(--el-border-color-light);
+    background: var(--surface-weak);
+    color: var(--font-color);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: color 0.2s, border-color 0.2s, background-color 0.2s;
+
+    &:hover {
+      color: var(--primary-color);
+      border-color: var(--primary-color);
+      background: rgba(104, 198, 189, 0.14);
     }
   }
 

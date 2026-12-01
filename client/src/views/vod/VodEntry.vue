@@ -8,7 +8,7 @@
       </p>
 
       <template v-if="!isLogin">
-        <el-button type="primary" @click="$router.push('/user')">去登录</el-button>
+        <el-button type="primary" @click="loginStore.requestLogin('/vod')">立即登录</el-button>
       </template>
       <template v-else>
         <div class="vod-entry__row">

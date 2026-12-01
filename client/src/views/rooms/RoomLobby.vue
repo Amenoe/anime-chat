@@ -276,8 +276,8 @@ onMounted(() => {
     border-radius: 6px;
     font-size: 11px;
     font-weight: 600;
-    color: #fff;
-    background: rgba(104, 198, 189, 0.9);
+    color: var(--on-primary);
+    background: var(--primary-color);
   }
 
   &__online {

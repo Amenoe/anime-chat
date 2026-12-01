@@ -189,10 +189,10 @@ function joinRoom(room: PublicRoomItem) {
     top: 6px;
     font-size: 10px;
     font-weight: 700;
-    color: #fff;
+    color: var(--on-primary);
     padding: 1px 6px;
     border-radius: 5px;
-    background: rgba(104, 198, 189, 0.9);
+    background: var(--primary-color);
   }
 
   &__online {

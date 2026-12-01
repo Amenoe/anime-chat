@@ -238,7 +238,10 @@
       </el-tabs>
     </template>
     <template v-else>
-      <h1>您还没有登录哦</h1>
+      <AuthGate
+        title="登录后查看个人中心"
+        desc="管理个人资料、同步我的追番记录与自定义数据源配置。"
+      />
     </template>
   </div>
 </template>
@@ -273,6 +276,7 @@ import type { IFormItem } from '@/components/AppForm/type'
 import type { IUserAnime, UserAnimeStatus } from '@/api/types'
 import type { UploadFile } from 'element-plus'
 import AppForm from '@/components/AppForm/AppForm.vue'
+import AuthGate from '@/components/AuthGate/AuthGate.vue'
 import { formatUtcString } from '@/utils/date-format'
 import { PASSWORD_HINT, passwordRule } from '@/utils/password'
 import { NICKNAME_HINT, nicknameRule, normalizeNickname } from '@/utils/nickname'
@@ -484,7 +488,7 @@ async function onCropConfirm(file: File) {
     await loginStore.uploadAvatarAction(file)
     ElNotification({ type: 'success', title: '头像上传成功' })
   } catch {
-    // 错误已由 request 拦截器提示
+    /* 拦截器已提示 */
   } finally {
     uploading.value = false
     // 上传结束（成功/失败）释放预览 URL；取消走 dialog @closed
@@ -588,7 +592,7 @@ async function onAddSource() {
     await loadSources()
     await loadCatalog(true)
   } catch {
-    /* interceptor */
+    /* 拦截器已提示 */
   } finally {
     sourceSaving.value = false
   }
@@ -601,7 +605,7 @@ async function onToggleSource(id: string, enabled: boolean) {
     await loadSources()
     await loadCatalog(true)
   } catch {
-    /* interceptor */
+    /* 拦截器已提示 */
   }
 }
 
@@ -637,7 +641,7 @@ async function onSaveEdit() {
     await loadSources()
     await loadCatalog(true)
   } catch {
-    /* interceptor */
+    /* 拦截器已提示 */
   } finally {
     editSaving.value = false
   }
@@ -657,7 +661,7 @@ async function onRemoveSource(id: string) {
     await loadSources()
     await loadCatalog(true)
   } catch {
-    /* interceptor */
+    /* 拦截器已提示 */
   }
 }
 

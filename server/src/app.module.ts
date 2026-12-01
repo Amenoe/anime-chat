@@ -15,21 +15,19 @@ import { DanmakuModule } from './danmaku/danmaku.module';
 import { TrackModule } from './track/track.module';
 import { AdminModule } from './admin/admin.module';
 import { HealthModule } from './health/health.module';
+import { BangumiModule } from './bangumi/bangumi.module';
 
 @Module({
   imports: [
     TypeOrmModule.forRoot({
       ...DBConifg,
-      autoLoadEntities: true, // forFeature() 注册的实体自动加载
-      // 开发环境自动同步表结构；生产请改为 false 并走迁移/schema.sql
+      autoLoadEntities: true,
+      // 仅开发环境自动同步表结构；生产走 docs/schema.sql / 迁移
       synchronize: process.env.NODE_ENV !== 'production',
     }),
     StorageModule,
     UserModule,
     GroupModule,
-    // AnimeModule 已删除：`/api/anime` 全部端点无鉴权且写操作是脚手架桩，
-    // 前端零调用、anime/anime_ep 两张表 0 行。`Anime` 实体保留给
-    // chat.gateway 的旧 addGroup 路径（见 src/anime/entities/anime.entity.ts）。
     AuthModule,
     ChatModule,
     UserAnimeModule,
@@ -41,6 +39,7 @@ import { HealthModule } from './health/health.module';
     AdminModule,
     DanmakuModule,
     HealthModule,
+    BangumiModule,
   ],
 })
 export class AppModule {}

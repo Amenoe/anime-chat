@@ -6,13 +6,16 @@
       一是后端 AI 接口本来就要求 JWT，渲染出来只会白挨 401 并把界面刷成错误态；
       二是对话历史属于隐私，没有「先看看再说」的合理形态。
     -->
-    <div v-if="!isLogin" class="ai-gate">
-      <el-icon class="ai-gate__icon"><MagicStick /></el-icon>
-      <h2 class="ai-gate__title">登录后使用 番剧助手</h2>
-      <p class="ai-gate__desc">番剧助手会读取你的对话历史，并计入每日对话配额，所以需要先登录。</p>
-      <p class="ai-gate__hint">不登录也可以用「搜索」和首页浏览找番</p>
-      <el-button type="primary" size="large" :icon="Key" @click="openLogin"> 立即登录 </el-button>
-    </div>
+    <AuthGate
+      v-if="!isLogin"
+      title="登录后使用 番剧助手"
+      desc="番剧助手会读取你的对话历史，并计入每日对话配额，所以需要先登录。"
+      hint="不登录也可以用「搜索」和首页浏览找番"
+    >
+      <template #icon>
+        <el-icon><MagicStick /></el-icon>
+      </template>
+    </AuthGate>
 
     <template v-else>
       <!-- 左：会话列表 -->
@@ -130,19 +133,14 @@
         </footer>
       </section>
     </template>
-
-    <!-- 未登录引导里的「立即登录」用；登录成功后由 isLogin 的 watch 接管后续加载 -->
-    <LoginDialog ref="loginRef" @go-register="showRegisterDialog" />
-    <RegisterDialog ref="registerRef" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { Delete, Key, MagicStick, Menu, Plus, Promotion, VideoPause } from '@element-plus/icons-vue'
+import { Delete, MagicStick, Menu, Plus, Promotion, VideoPause } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AiMessageItem from './components/AiMessageItem.vue'
-import LoginDialog from '@/components/Login/LoginDialog.vue'
-import RegisterDialog from '@/components/Login/RegisterDialog.vue'
+import AuthGate from '@/components/AuthGate/AuthGate.vue'
 import { useAiStore } from '@/stores/modules/ai'
 import { useLoginStore } from '@/stores/modules/login'
 import { useUserAnimeStore } from '@/stores/modules/userAnime'
@@ -157,17 +155,6 @@ const asideOpen = ref(false)
 const scrollRef = ref<HTMLElement>()
 
 const isLogin = computed(() => loginStore.token !== '')
-
-const loginRef = ref<InstanceType<typeof LoginDialog>>()
-const registerRef = ref<InstanceType<typeof RegisterDialog>>()
-
-function openLogin() {
-  if (loginRef.value) loginRef.value.dialogVisible = true
-}
-
-function showRegisterDialog() {
-  if (registerRef.value) registerRef.value.dialogVisible = true
-}
 
 const suggestions = [
   '推荐几部高分科幻番',
@@ -265,45 +252,6 @@ async function onRemove(id: string) {
   padding: 16px 24px;
   // .page 自带上下透明边框与 padding，这里覆写为左右布局
   overflow: hidden;
-}
-
-/* ── 未登录引导 ───────────────────────────────── */
-.ai-gate {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  text-align: center;
-  padding: 24px;
-
-  &__icon {
-    font-size: 56px;
-    color: var(--primary-color);
-    opacity: 0.85;
-  }
-
-  &__title {
-    margin: 4px 0 0;
-    font-size: 20px;
-    color: var(--font-color);
-  }
-
-  &__desc {
-    margin: 0;
-    max-width: 420px;
-    font-size: 13px;
-    line-height: 1.7;
-    color: var(--font-unactive-color);
-  }
-
-  &__hint {
-    margin: 0 0 10px;
-    font-size: 12px;
-    color: var(--font-unactive-color);
-    opacity: 0.7;
-  }
 }
 
 /* ── 左：会话列表 ─────────────────────────────── */

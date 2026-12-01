@@ -71,3 +71,40 @@ export async function outboundGet<T = any>(
     throw e;
   }
 }
+
+export async function outboundPost<T = any>(
+  url: string,
+  data?: unknown,
+  conf: AxiosRequestConfig = {},
+): Promise<AxiosResponse<T>> {
+  const headers = {
+    'User-Agent': DEFAULT_UA,
+    Accept: '*/*',
+    'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+    ...(conf.headers || {}),
+  };
+
+  const base: AxiosRequestConfig = {
+    timeout: conf.timeout ?? 15000,
+    maxRedirects: conf.maxRedirects ?? 5,
+    responseType: conf.responseType ?? 'text',
+    transformResponse: conf.transformResponse,
+    validateStatus: conf.validateStatus ?? ((s) => s >= 200 && s < 400),
+    headers,
+  };
+
+  if (httpsAgent || httpAgent) {
+    base.proxy = false;
+    base.httpAgent = httpAgent;
+    base.httpsAgent = httpsAgent;
+  }
+
+  try {
+    return await axios.post<T>(url, data, { ...base, ...conf, headers });
+  } catch (e: any) {
+    const status = e?.response?.status;
+    const msg = e instanceof Error ? e.message : String(e);
+    logger.warn(`POST ${url.slice(0, 120)} failed: ${status || ''} ${msg}`);
+    throw e;
+  }
+}

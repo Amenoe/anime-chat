@@ -3,14 +3,24 @@
     <div class="home-list__header">
       <span class="home-list__title">{{ title }}</span>
     </div>
-    <div v-if="loading && !listData.length" class="home-list__grid" aria-hidden="true">
-      <div v-for="n in 12" :key="n" class="anime-card anime-card--skeleton">
+    <div
+      v-if="loading && !listData.length"
+      ref="gridRef"
+      class="home-list__grid"
+      aria-hidden="true"
+    >
+      <div v-for="n in skeletonCount" :key="n" class="anime-card anime-card--skeleton">
         <div class="anime-card__cover skeleton-block" />
         <div class="anime-card__skeleton-name skeleton-line" />
       </div>
     </div>
-    <div v-else class="home-list__grid">
-      <div v-for="item in listData" :key="item.id" class="anime-card" @click="animeClick(item.id)">
+    <div v-else ref="gridRef" class="home-list__grid">
+      <div
+        v-for="item in visibleList"
+        :key="item.id"
+        class="anime-card"
+        @click="animeClick(item.id)"
+      >
         <div class="anime-card__cover">
           <img
             :src="
@@ -30,7 +40,9 @@
             </span>
           </div>
         </div>
-        <div class="anime-card__name">{{ item.name_cn || item.name }}</div>
+        <div class="anime-card__name" :title="item.name_cn || item.name">
+          {{ item.name_cn || item.name }}
+        </div>
       </div>
     </div>
   </div>
@@ -43,7 +55,7 @@ import { bangumiImage } from '@/utils/bangumi-image'
 
 const router = useRouter()
 
-defineProps({
+const props = defineProps({
   title: {
     type: String,
     default: '',
@@ -56,6 +68,66 @@ defineProps({
     type: Boolean,
     default: false,
   },
+})
+
+const gridRef = ref<HTMLElement>()
+const cols = ref(5)
+
+function calcCols(width: number) {
+  if (width <= 0) return
+  if (window.innerWidth <= 480) {
+    cols.value = 3
+    return
+  }
+  const minCard = window.innerWidth <= 768 ? 120 : 140
+  const gap = window.innerWidth <= 768 ? 10 : 16
+  cols.value = Math.max(1, Math.floor((width + gap) / (minCard + gap)))
+}
+
+let ro: ResizeObserver | null = null
+let rafId = 0
+
+function observeGrid(el?: HTMLElement) {
+  ro?.disconnect()
+  ro = null
+  if (!el) return
+  calcCols(el.clientWidth)
+  ro = new ResizeObserver((entries) => {
+    const w = entries[0]?.contentRect.width
+    if (w == null) return
+    cancelAnimationFrame(rafId)
+    rafId = requestAnimationFrame(() => calcCols(w))
+  })
+  ro.observe(el)
+}
+
+watch(
+  gridRef,
+  (el) => {
+    observeGrid(el)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  cancelAnimationFrame(rafId)
+  ro?.disconnect()
+  ro = null
+})
+
+const skeletonCount = computed(() => cols.value * 2)
+
+/** 按当前每行列数对齐整行（目标 2 行），杜绝最后一行出现落单卡片 */
+const visibleList = computed(() => {
+  const list = props.listData
+  const c = cols.value
+  if (!list.length) return []
+  const target = c * 2
+  if (list.length >= target) {
+    return list.slice(0, target)
+  }
+  const fullRows = Math.floor(list.length / c) * c
+  return fullRows > 0 ? list.slice(0, fullRows) : list
 })
 
 const animeClick = (id: number) => {

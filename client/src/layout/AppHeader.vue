@@ -1,7 +1,16 @@
 <template>
   <div class="app-header">
+    <button
+      type="button"
+      class="app-header__theme"
+      :title="isDark ? '切换为亮色主题' : '切换为暗色主题'"
+      :aria-label="isDark ? '切换为亮色主题' : '切换为暗色主题'"
+      @click="toggleTheme"
+    >
+      <el-icon><Sunny v-if="isDark" /><Moon v-else /></el-icon>
+    </button>
     <div class="app-header_user">
-      <!-- 已登录：点头像出下拉菜单（个人中心各分区 + 主题切换），不再直接跳转 -->
+      <!-- 已登录：点头像出下拉菜单（个人中心各分区），不再直接跳转 -->
       <el-dropdown v-if="isLogin" trigger="click" placement="bottom-end" @command="onMenuCommand">
         <el-avatar class="avatar" :size="28" :src="avatarUrl" />
         <template #dropdown>
@@ -9,13 +18,6 @@
             <el-dropdown-item v-for="item in MENU_ITEMS" :key="item.tab" :command="item.tab">
               <el-icon><component :is="item.icon" /></el-icon>
               {{ item.label }}
-            </el-dropdown-item>
-            <el-dropdown-item divided command="theme">
-              <el-icon>
-                <Sunny v-if="isDark" />
-                <Moon v-else />
-              </el-icon>
-              切换为{{ isDark ? '亮色' : '暗色' }}
             </el-dropdown-item>
           </el-dropdown-menu>
         </template>
@@ -37,7 +39,7 @@ import { useLoginStore } from '@/stores/modules/login'
 import { resolveAvatarUrl } from '@/utils/avatar'
 import { useLeaveRoomGuard } from '@/composables/useLeaveRoomGuard'
 import { useTheme } from '@/composables/useTheme'
-import { Connection, Edit, Star, User } from '@element-plus/icons-vue'
+import { Connection, Edit, Moon, Star, Sunny, User } from '@element-plus/icons-vue'
 
 const GUEST_AVATAR = 'https://cube.elemecdn.com/3/7c/3ea6beec64369c2642b92c6726f1epng.png'
 
@@ -72,10 +74,6 @@ async function goUserTab(tab: string) {
 }
 
 function onMenuCommand(command: string | number | object) {
-  if (command === 'theme') {
-    toggleTheme()
-    return
-  }
   void goUserTab(String(command))
 }
 
@@ -106,7 +104,30 @@ const showRegisterDialog = () => {
   top: calc((@base-margin - @base-height) / 2);
   display: flex;
   align-items: center;
+  gap: 10px;
   z-index: 10;
+
+  &__theme {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid var(--el-border-color-light);
+    background: var(--aside-bg-color);
+    color: var(--font-color);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: color 0.2s, border-color 0.2s, background-color 0.2s;
+
+    &:hover {
+      color: var(--primary-color);
+      border-color: var(--primary-color);
+      background: rgba(104, 198, 189, 0.14);
+    }
+  }
+
   &_user {
     .avatar {
       cursor: pointer;

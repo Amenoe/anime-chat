@@ -106,7 +106,7 @@ export const playbackConfig = {
     process.env.PLAYBACK_PLAYABLE_MIN_BYTES || 30 * 1024 * 1024,
   ),
   pollIntervalMs: Number(process.env.PLAYBACK_POLL_INTERVAL_MS || 3000),
-  /** 单次搜源整体时限 ms（避免前端 10s 先超时） */
+  /** 单次搜源整体时限 ms（低于前端 60s 超时） */
   searchBudgetMs: Number(process.env.PLAYBACK_SEARCH_BUDGET_MS || 25000),
   /** 单个 web 源探测超时 */
   searchSourceTimeoutMs: Number(
@@ -158,30 +158,21 @@ export const outboundConfig = {
 };
 
 /**
- * AI 网关：把前端的对话请求转发到 anime-ai 服务（Spring Boot，默认 8013）。
- *
- * 职责边界：本服务负责鉴权、配额、会话落库与 SSE 透传；
- * 检索与模型编排在 anime-ai，**本服务不碰检索逻辑**。
- *
- * 会话历史的权威来源是这里的 MySQL —— anime-ai 是无状态的，
- * 每次请求由本服务把历史窗口一并送过去。所以 `historyWindow` 是**唯一**的窗口裁剪点。
- */
-/**
  * 弹幕（dandanplay 开放平台）。
- *
- * 签名算法 `base64(sha256(AppId + Timestamp + Path + AppSecret))` 只在服务端执行 ——
- * AppSecret 泄露等于任何人都能冒用我们的调用配额。
- *
- * 未配置时弹幕接口返回空，播放器只是没有弹幕，不影响播放本身。
+ * 签名仅在服务端执行（防 AppSecret 泄露）；未配置时接口返回空，不影响播放。
  */
 export const danmakuConfig = {
   appId: (process.env.DANDANPLAY_APP_ID || '').trim(),
   appSecret: (process.env.DANDANPLAY_APP_SECRET || '').trim(),
   callback: (process.env.DANDANPLAY_CALLBACK || '').trim(),
-  /** 单集弹幕上限：极端集有上万条，全塞给前端会卡渲染 */
+  /** 单集弹幕上限：超限按时间均匀抽样 */
   maxItems: Number(process.env.DANMAKU_MAX_ITEMS || 6000),
 };
 
+/**
+ * AI 网关：将前端对话请求转发至 anime-ai（8013），本服务只负责鉴权、配额、落库与 SSE 透传。
+ * 会话历史权威来源为本服务 MySQL，`historyWindow` 是唯一的历史窗口裁剪点。
+ */
 export const aiConfig = {
   /** 总开关（支持管理端热改；关闭后 /api/ai/chat 在写 SSE 头前直接 503） */
   enabled: (process.env.AI_ENABLED || 'true').toLowerCase() !== 'false',
@@ -213,4 +204,20 @@ export const aiConfig = {
 export const chatMediaConfig = {
   /** 媒体文件保留天数（<=0 表示不自动清理；默认 7 天） */
   ttlDays: Number(process.env.CHAT_MEDIA_TTL_DAYS || 7),
+};
+
+/** Bangumi 聚合接口与定时刷新缓存（每日放送话数/时刻 + 按小时轮换热榜） */
+export const bangumiConfig = {
+  baseUrl: (
+    process.env.BANGUMI_BASE_URL || 'https://bgmapi.rainmory.xyz'
+  ).replace(/\/+$/, ''),
+  dataUrl: (
+    process.env.BANGUMI_DATA_URL ||
+    'https://unpkg.com/bangumi-data@0.3/dist/data.json'
+  ).trim(),
+  timeoutMs: Number(process.env.BANGUMI_TIMEOUT_MS || 15000),
+  calendarTtlMs:
+    Number(process.env.BANGUMI_CALENDAR_TTL_MINUTES || 60) * 60 * 1000,
+  hotTtlMs: Number(process.env.BANGUMI_HOT_TTL_MINUTES || 60) * 60 * 1000,
+  dataTtlMs: 6 * 60 * 60 * 1000,
 };

@@ -28,9 +28,9 @@ html[data-theme='dark'] {
   --skeleton-shine: rgba(255, 255, 255, 0.1);
   --shadow-color: rgba(0, 0, 0, 0.4);
 
-  /* 滚动条滑块：主题青绿，明确可见（hover 满色） */
-  --scrollbar-thumb: rgba(104, 198, 189, 0.75);
-  --scrollbar-thumb-hover: rgba(104, 198, 189, 1);
+  /* 滚动条滑块：低存在感中性半透明，hover 再带一点主题色 */
+  --scrollbar-thumb: rgba(255, 255, 255, 0.16);
+  --scrollbar-thumb-hover: rgba(104, 198, 189, 0.65);
   /* 选中文字前景：暗色主色偏亮，需配深色字 */
   --on-primary: #1e1d2b;
 
@@ -101,8 +101,8 @@ html[data-theme='light'] {
   --skeleton-shine: rgba(31, 36, 48, 0.12);
   --shadow-color: rgba(31, 36, 48, 0.18);
 
-  --scrollbar-thumb: rgba(26, 127, 117, 0.55);
-  --scrollbar-thumb-hover: rgba(26, 127, 117, 0.85);
+  --scrollbar-thumb: rgba(31, 36, 48, 0.18);
+  --scrollbar-thumb-hover: rgba(26, 127, 117, 0.65);
   /* 亮色主色偏深，配白字 */
   --on-primary: #ffffff;
 
@@ -218,12 +218,20 @@ body {
 
 // elementPlus 样式覆盖（深色主题适配）
 .el-button--primary {
+  --el-button-text-color: var(--on-primary);
+  --el-button-hover-text-color: var(--on-primary);
+  --el-button-active-text-color: var(--on-primary);
+  --el-button-disabled-text-color: var(--on-primary);
   --el-button-bg-color: var(--el-color-primary);
   --el-button-border-color: var(--el-color-primary);
   --el-button-hover-bg-color: var(--el-color-primary-light-3);
   --el-button-hover-border-color: var(--el-color-primary-light-3);
   --el-button-active-bg-color: var(--el-color-primary-dark-2);
   --el-button-active-border-color: var(--el-color-primary-dark-2);
+}
+
+.el-radio-button {
+  --el-radio-button-checked-text-color: var(--on-primary);
 }
 
 .el-button--danger {
@@ -338,6 +346,22 @@ body {
 
 .el-tabs__active-bar {
   background-color: var(--primary-color);
+}
+
+/* Element Plus 空状态组件自身在 .el-empty 上声明了默认浅色变量，必须在 .el-empty 上覆写 */
+html[data-theme='dark'] .el-empty,
+:root:not([data-theme='light']) .el-empty {
+  --el-empty-fill-color-0: #222433;
+  --el-empty-fill-color-1: #282a3b;
+  --el-empty-fill-color-2: #2f3042;
+  --el-empty-fill-color-3: #34364a;
+  --el-empty-fill-color-4: #393b50;
+  --el-empty-fill-color-5: #3f4259;
+  --el-empty-fill-color-6: #454861;
+  --el-empty-fill-color-7: #4b4f6b;
+  --el-empty-fill-color-8: #535775;
+  --el-empty-fill-color-9: #5d6180;
+  --el-svg-monochrome-grey: #5d6180;
 }
 
 .el-empty__description p {

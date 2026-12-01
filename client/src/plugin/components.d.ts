@@ -12,6 +12,7 @@ declare module '@vue/runtime-core' {
     AppChart: typeof import('./../components/Chart/AppChart.vue')['default']
     AppConfirmHost: typeof import('./../components/AppConfirm/AppConfirmHost.vue')['default']
     AppForm: typeof import('./../components/AppForm/AppForm.vue')['default']
+    AuthGate: typeof import('./../components/AuthGate/AuthGate.vue')['default']
     AvatarCropDialog: typeof import('./../components/AvatarCrop/AvatarCropDialog.vue')['default']
     ChatPane: typeof import('./../components/Room/ChatPane.vue')['default']
     ChatPaneBase: typeof import('./../components/Chat/ChatPaneBase.vue')['default']

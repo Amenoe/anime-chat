@@ -2,10 +2,10 @@
   <ul class="app-aside__bar">
     <li class="app-aside__bar-slider" :style="sliderStyle"></li>
     <li
-      v-for="{ name, routeName, icon } in sideList"
+      v-for="{ name, routeName, routePath, icon } in sideList"
       :key="routeName"
       class="app-aside__bar-item"
-      :class="{ active: $route.name === routeName }"
+      :class="{ active: matchesRoute(routePath) }"
     >
       <a
         class="app-aside__bar-link"
@@ -107,9 +107,13 @@ const sliderStyle = computed(() => {
        */
       color: var(--font-color);
       // 图标是 Icon 子组件渲染的，父组件 scoped 选择器够不到，必须用 :deep
-      :deep(i) {
-        // 图标压在 primary 滑块上
-        color: var(--on-primary);
+      :deep(.iconfont),
+      :deep(i),
+      :deep(.el-icon),
+      :deep(svg) {
+        // 图标压在 primary 滑块上（同时覆盖 Element Plus 的 --color 变量）
+        --color: var(--on-primary);
+        color: var(--on-primary) !important;
       }
     }
   }
@@ -133,6 +137,7 @@ const sliderStyle = computed(() => {
     p {
       line-height: @fontSize;
       margin-left: 16px;
+      white-space: nowrap;
     }
   }
 }

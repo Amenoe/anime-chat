@@ -41,6 +41,11 @@ export interface IBangumiSubject {
   nsfw: boolean
   platform: string
   total_episodes: number
+  /** 以下为后端 /api/bangumi/calendar 聚合补充字段（可选） */
+  air_time?: string | null
+  latest_episode?: number | null
+  episode_text?: string | null
+  is_paused?: boolean
 }
 
 export interface IBangumiEpisode {
