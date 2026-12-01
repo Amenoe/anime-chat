@@ -2,7 +2,7 @@
 
 **动漫放映室（anime-chat）** — 番剧浏览、多人同步一起看、私人点播室、AI 找番与零转码原画直出
 
-[![Release](https://img.shields.io/badge/release-v2.0-68C6BD)](https://github.com/Amenoe/anime-chat/releases/tag/v2.0)
+[![Release](https://img.shields.io/badge/release-v2.0.0-68C6BD)](https://github.com/Amenoe/anime-chat/releases/tag/v2.0.0)
 [![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D?logo=vuedotjs)](https://vuejs.org/)
 [![NestJS](https://img.shields.io/badge/NestJS-9-E0234E?logo=nestjs)](https://nestjs.com/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript)](https://www.typescriptlang.org/)
@@ -23,9 +23,9 @@
 - **放映室（`/room/:seasonId`）**：按番剧公开列房与大厅浏览（`/rooms`），房主选源、全员平滑同步、弹幕（dandanplay）与图文/语音聊天；
 - **点播室（`/vod/:seasonId`）**：私人房间，凭邀请链接进入、房主选源、成员只读跟随、房主离开即解散、无弹幕。
 
-播放侧支持流媒体直链代理与 BT 磁力下载播放（qBittorrent）。在 **v2.0** 中，mkv / HEVC 播放链路全面重构为 **「fMP4 零转码原画直出优先 + Jellyfin 式连续单进程 H.264 降级 + 按文件哈希共享 LRU 磁盘缓存」**：支持 HEVC/H.264 的浏览器仅需约 3 秒整集封装即可全程 **0 CPU** 秒跳播放，不支持的端自动无感降级为连续单进程转码，2C2G 小服务器亦可稳定承载多人同步观影。
+播放侧支持流媒体直链代理与 BT 磁力下载播放（qBittorrent）。在 **v2.0.0** 中，mkv / HEVC 播放链路全面重构为 **「fMP4 零转码原画直出优先 + Jellyfin 式连续单进程 H.264 降级 + 按文件哈希共享 LRU 磁盘缓存」**：支持 HEVC/H.264 的浏览器仅需约 3 秒整集封装即可全程 **0 CPU** 秒跳播放，不支持的端自动无感降级为连续单进程转码，2C2G 小服务器亦可稳定承载多人同步观影。
 
-## v2.0 核心亮点
+## v2.0.0 核心亮点
 
 - **零转码原画直出（Direct Remux）**：后端 `ffprobe` 精确探测 `profile / level / pix_fmt / audioChannels`，前端按 `MediaSource.isTypeSupported` 识别 H.264 / HEVC 8-bit / 10-bit；支持端默认走 `-c:v copy -tag:v hvc1` fMP4 HLS 直出（2C2G 实测整集 24 分钟仅 2.7~3.9s，播时 ~0 CPU），解码异常时自动无感降级 720p。
 - **连续单进程转码 + 12s 有界退避 + 哈希 LRU 缓存**：H.264 降级路径由单进程连续写盘替代逐片冷启，切清晰度或大幅拖动立刻抢占旧进程，单次 HTTP 最多等待 12s 即返回 `503 + Retry-After`（不中断后台转码），消除 30s 超时卡死；缓存按 `bt-<infoHash>-<fileIndex>` 跨房间共享，并配 24h TTL + 3GB LRU 自动淘汰。
