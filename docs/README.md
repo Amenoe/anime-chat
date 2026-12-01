@@ -13,6 +13,7 @@
 | [`COGNITION_SYNC.md`](./COGNITION_SYNC.md) | 前后端认知同步：响应信封、双 token、命名对齐、改动联动清单、验证与提交约定 | 改任何一端之前 |
 | [`api-contract.md`](./api-contract.md) | 接口契约：响应信封、双 token 鉴权、用户/追番/放映室/点播/AI/埋点/管理端 | 改接口或调用接口 |
 | [`playback-architecture.md`](./playback-architecture.md) | 播放架构：BT/磁力 → 站内播、qBittorrent、边下边播、HLS、字幕 | 改播放链路 |
+| [`playback-optimization-2026-12.md`](./playback-optimization-2026-12.md) | 2C2G 多人点播卡顿排查、零转码直出重构与线上验收实测复盘 | 查阅性能优化依据 / 排错参考 |
 | [`AI.md`](./AI.md) | AI 系统：调用链、SSE 协议、5 个工具、话题守卫、配额、RAG、评估、规划 | 改 AI 对话/检索 |
 | [`admin-roadmap.md`](./admin-roadmap.md) | 管理员功能路线与设计依据（已完成 / 剩余） | 改管理端 |
 | [`DEPLOYMENT.md`](./DEPLOYMENT.md) | 生产部署手册：2C2G 环境、swap、MySQL 调参、qB、ffmpeg、Nginx、systemd、CI/CD、验收与排错 | 部署/运维 |

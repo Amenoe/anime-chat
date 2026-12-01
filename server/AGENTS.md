@@ -70,8 +70,10 @@ pnpm run e2e:core    # 放映大厅/追番闭环/聊天媒体/健康检查（20 
    - 每个 `SUM` 必须包 `COALESCE(..., 0)`（零行返回 `NULL` 且 `toNumbers()` 刻意跳过 `null`）；日期分组用 `DATE_FORMAT` 避免 `DATE()` UTC 偏移；关联 `user` 必须用 `LEFT JOIN` 防吞匿名行；`LIKE` 关键词走 `escapeLike`（`!` 转义）。
 3. **播放与房间**：
    - 进房须 upsert `GroupUserMap`，建会话须传 `groupId`，否则观众拉流 404。
-   - `local_path` 必须校验为普通文件（多文件种子 `content_path` 是目录）；Range 裁剪到 `min(fileSize, qB downloaded)`；HLS 分片必须带 `-copyts`；双语字幕同刻 cue 须合并。
-   - 详情见 [`../docs/playback-architecture.md`](../docs/playback-architecture.md)。
+   - `local_path` 必须校验为普通文件（多文件种子 `content_path` 是目录）；Range 裁剪到 `min(fileSize, qB downloaded)`；HLS 分片必须保留连续时间戳（连续路径 `-output_ts_offset`，单分片兜底 `-copyts`）；双语字幕同刻 cue 须合并。
+   - `ffmpeg` 滤镜内逗号必须转义并保证偶数宽高（如 `scale=-2:trunc(min(720\,ih)/2)*2`），且单测须跑真实 `ffmpeg` 滤镜语法校验；写 `.part` 临时文件必须传 `-y` 并在 `catch` 中清理残留，防止阻塞重试。
+   - 2C2G 下严禁多任务排队阻塞实时分片：HEVC/H.264 优先走整集 fMP4 零转码直出（`-c:v copy -tag:v hvc1`），降级 H.264 走连续单进程并在切画质/远跳时立即抢占中止无关旧进程；单次 HTTP 等待必须有界（默认 12s 返回 `503 + Retry-After` 且不杀后台进程），缓存按媒体哈希共享并受 TTL+LRU 容量上限约束。
+   - 详情见 [`../docs/playback-architecture.md`](../docs/playback-architecture.md) 与 [`../docs/playback-optimization-2026-12.md`](../docs/playback-optimization-2026-12.md)。
 4. **Bangumi 外部聚合（`bangumi` 模块）**：
    - 本机/国内环境直连 `https://api.bgm.tv` 易超时，默认反代走 `https://bgmapi.rainmory.xyz`（旧 `bgmapi-anime.pages.dev` 已 404）；出站请求统一走 `core/http/outbound.ts`。
    - `POST /v0/search/subjects` 的 `limit` 与 `offset` 必须走 **URL query**（放进 JSON body 会被静默忽略并回落到默认 10 条）。
