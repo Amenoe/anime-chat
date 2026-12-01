@@ -171,19 +171,25 @@ onMounted(() => {
 })
 
 /**
- * 登录态变化时同步数据。
+ * 登录态或当前用户切换时同步数据。
  *
- * - 登录成功：拉会话列表（原来只在 onMounted 拉一次，走登录引导进来就永远是空的）
- * - 登出：`reset()` 清空，否则同一个标签页换账号后能看到**上一个人的会话**
+ * - 登录成功 / 切换账号：先 reset 再拉新账号的会话列表，避免看到上一个人的会话
+ * - 登出：`reset()` 清空
  */
-watch(isLogin, (logged) => {
-  if (logged) {
-    void store.fetchConversations()
-    void userAnimeStore.ensureStatusIndex().catch(() => undefined)
-  } else {
-    store.reset()
-  }
-})
+watch(
+  () => [isLogin.value, loginStore.userInfo?.user_id] as const,
+  ([logged, userId], [prevLogged, prevUserId]) => {
+    if (!logged) {
+      store.reset()
+      return
+    }
+    if (!prevLogged || (userId && userId !== prevUserId)) {
+      store.reset()
+      void store.fetchConversations()
+      void userAnimeStore.ensureStatusIndex(true).catch(() => undefined)
+    }
+  },
+)
 
 /** 新内容到达就贴底。用 post flush 等 DOM 更新完再滚，否则算出来的高度是旧的 */
 watch(

@@ -157,13 +157,20 @@ const main = async () => {
     [ADMIN_USER, '管理e2e'],
     [VICTIM_USER, '受害者'],
   ]) {
-    const r = await call('POST', '/user/register', {
-      body: { username: u, password: PASSWORD, nickname: nick },
-    });
+    const g = await call('POST', '/auth/guest');
+    const uid = g.data?.user_id;
+    const tok = g.data?.accessToken;
+    const upd =
+      uid && tok
+        ? await call('PATCH', `/user/${uid}`, {
+            token: tok,
+            body: { username: u, password: PASSWORD, nickname: nick },
+          })
+        : { status: g.status, json: g.json };
     check(
-      `注册 ${u}`,
-      r.status === 200 || r.status === 201,
-      JSON.stringify(r.json),
+      `建号 ${u}`,
+      (g.status === 200 || g.status === 201) && upd.status === 200,
+      JSON.stringify(upd.json),
     );
   }
   sql(`UPDATE \`user\` SET role='root' WHERE username='${ADMIN_USER}'`);
@@ -220,6 +227,10 @@ const main = async () => {
     '响应**不含** password 字段',
     !raw.includes('"password"'),
     raw.slice(0, 120),
+  );
+  check(
+    '响应含 has_password 字段',
+    typeof list.data?.items?.[0]?.has_password === 'boolean',
   );
 
   const kw = await call(

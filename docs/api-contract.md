@@ -35,6 +35,15 @@
 - `JwtStrategy` **拒绝** `typ === 'refresh'` 的 token 访问业务接口（401）
 - 流接口（video/hls 无法带 Header）额外支持 `?token=<accessToken>`
 
+### POST `/api/auth/guest`
+
+无请求体，供前端首屏无本地登录态时静默调用。
+后端生成 8 位去混淆短码 `user_id`（兼容既有 36 位 UUID）与随机唯一用户名/昵称 `用户_xxxxxx`，
+以空密码落库（`has_password: false`）并直接签发双 token（响应同 `/api/auth/login`）。
+
+- 内置轻量内存 IP 滑动窗口限流（非本机 IP 1 分钟最多 10 次、1 小时最多 30 次；超限返回 `429`）。
+- 未设置密码的游客号不支持通过 `POST /api/auth/login` 登录（返回 `400`），需先在个人中心修改并设置密码。
+
 ### POST `/api/auth/login`
 
 Body：`{ "username", "password" }`
@@ -43,7 +52,7 @@ Body：`{ "username", "password" }`
 
 ```json
 {
-  "user_id": "uuid",
+  "user_id": "8位短码或uuid",
   "username": "string",
   "token": "accessToken 的兼容别名",
   "accessToken": "jwt",
@@ -51,13 +60,13 @@ Body：`{ "username", "password" }`
   "tokenType": "Bearer",
   "expiresIn": 7200,
   "refreshExpiresIn": 2592000,
-  "user": { "user_id": "...", "username": "...", "nickname": "...", "avatar": "...", "role": "user", "status": 1, "create_time": "..." }
+  "user": { "user_id": "...", "username": "...", "nickname": "...", "avatar": "...", "role": "user", "status": 1, "create_time": "...", "has_password": true }
 }
 ```
 
 > `token` 保留为 accessToken 别名，兼容旧前端逻辑；新代码请用 `accessToken`。
 
-错误：`400` 不存在此用户 / 密码错误。
+错误：`400` 不存在此用户 / 密码错误 / 该账号尚未设置密码，无法通过密码登录。
 
 ### POST `/api/auth/refresh`
 
@@ -93,23 +102,16 @@ accessToken 不做服务端吊销，自然过期即可（短时效）。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| user_id | uuid PK | 自动生成 |
-| username | varchar unique | 登录名 |
-| password | varchar | bcrypt，响应中永不返回 |
-| nickname | varchar | 昵称 |
+| user_id | varchar(36) PK | 新用户为 8 位去混淆短码（老用户 36 位 UUID 兼容保留） |
+| username | varchar unique | 登录名（游客默认 `用户_xxxxxx`，支持改名） |
+| password | varchar | bcrypt（游客未设密时为空串 `''`），响应中永不返回；派生返回 `has_password` |
+| nickname | varchar | 昵称（1–20 码点， rule 见 `server/src/user/nickname.ts`） |
 | avatar | varchar | 默认 `/api/images/avatar(1).png` |
-| role | enum root/user | 默认 `user`，注册禁止传 root |
+| role | enum root/user | 默认 `user` |
 | status | tinyint | 0 离线 / 1 在线，默认 0 |
 | create_time | datetime | 创建时间 |
 
-### POST `/api/user/register`
-
-Body（仅允许）：`{ "username", "password", "nickname", "avatar?" }`
-服务端默认 `role=user`、`status=0`，`avatar` 缺省用默认头像。
-
-`nickname` 只限 **1–20 个字符**（按 Unicode 码点，一个 emoji 算 1 个）且不能含换行等控制字符，
-首尾空白会被裁掉；空格、标点、颜文字、emoji 均可。规则实现见 `server/src/user/nickname.ts`，
-前端同款校验在 `client/src/utils/nickname.ts`。
+> 原 `POST /api/user/register` 已下线（404）；统一由 `POST /api/auth/guest` 首屏建号后通过 `PATCH /api/user/:id` 修改用户名与密码。
 
 ### GET `/api/user/danmaku-settings` / PATCH `/api/user/danmaku-settings` — JWT
 
@@ -121,8 +123,10 @@ Body（仅允许）：`{ "username", "password", "nickname", "avatar?" }`
 
 ### PATCH `/api/user/:id` — JWT（**本人或 root**，否则 403）
 
-可改：`nickname`、`password`、`avatar`（不可改 `role` / `username`）。
-`password` 需 ≥6 位且含字母与数字；仅当 body 含 `password` 时才 hash。
+可改：`username`、`nickname`、`password`、`avatar`（严禁改 `role`）。
+- `username`：2–20 位中文/字母/数字/下划线/连字符，全局唯一校验（冲突 400）。
+- `nickname`：1–20 个 Unicode 码点，不可含控制字符。
+- `password`：1–64 位任意非空字符（放宽字符与长度限制；仅当 body 含非空 `password` 时才 hash 并吊销全部 refreshToken）。
 
 ### DELETE `/api/user/:id` — JWT（**本人或 root**，否则 403）
 
@@ -424,9 +428,9 @@ UPDATE `user` SET role = 'root' WHERE username = '你的用户名';
 ⚠️ **路由顺序**：`audit` 必须在 `:id` **之前**声明，否则 `/admin/users/audit` 会被 `:id` 吃掉
 （然后报「用户不存在」）。
 
-用户对象字段是**显式白名单**，**不含 `password`**：`password` 目前靠实体上的 `@Exclude()` +
-`ClassSerializerInterceptor` 保护，而那个拦截器只挂在 `UserController` 上 ——
-新 controller 忘了挂就漏密码，所以这里显式 `select`，比「记得挂拦截器」可靠。
+用户对象字段是**显式白名单**，**不含 `password`**（仅派生返回 `has_password: boolean` 标识是否游客未设密）：
+`password` 靠实体上的 `@Exclude()` + `ClassSerializerInterceptor` 保护，而那个拦截器只挂在 `UserController` 上 ——
+新 controller 忘了挂就漏密码，所以这里显式 `select` 后再映射白名单对象，比「记得挂拦截器」可靠。
 
 `keyword` 同时匹配 `username`/`nickname`，**LIKE 的 `%` 与 `_` 已转义**（转义符用 `!`，
 因为反斜杠在 JS 和 SQL 里要各转一层、极易写错）；不转义的话输入一个 `%` 就等于拉全表。
@@ -475,7 +479,7 @@ MinIO 头像（best-effort，失败只记日志不阻断 —— 账号都删了�
 
 - **绝不把 `role` 加进 `UpdateUserDto`。** `PATCH /api/user/:id` 的判定是「本人**或** root」，
   一旦 `role` 可写，**任何登录用户都能把自己提成 root**。
-  已加**编译期断言**：该 DTO 上一旦出现 `role`/`username` 就编译失败。
+  已加**编译期断言**：该 DTO 上一旦出现 `role` 就编译失败。
   运行时也有兜底：全局 `ValidationPipe` 开了 `forbidNonWhitelisted`，多传 `role` 直接 400。
 - 改角色只走 `/api/admin/users/:id/role`。
 - **禁止修改自己的角色**（含自我降级，会立刻失去管理能力）。

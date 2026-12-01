@@ -342,12 +342,22 @@
 
             <!-- ── 列表 ─────────────────────────────────────── -->
             <el-table v-loading="usersLoading" :data="users" class="admin-table user-table" stripe>
-              <el-table-column label="用户" min-width="200">
+              <el-table-column label="用户" min-width="220">
                 <template #default="{ row }">
                   <div class="user-cell">
                     <el-avatar :size="30" :src="resolveAvatarUrl(row.avatar)" />
                     <div class="user-cell__text">
-                      <span class="user-cell__name">{{ row.nickname || row.username }}</span>
+                      <span class="user-cell__name-row">
+                        <span class="user-cell__name">{{ row.nickname || row.username }}</span>
+                        <el-tag
+                          v-if="row.has_password === false"
+                          size="small"
+                          type="info"
+                          effect="plain"
+                        >
+                          游客
+                        </el-tag>
+                      </span>
                       <span class="user-cell__sub">@{{ row.username }}</span>
                     </div>
                   </div>
@@ -2061,6 +2071,12 @@ async function onDelete(row: IAdminUser) {
     flex-direction: column;
     line-height: 1.3;
     min-width: 0;
+  }
+
+  &__name-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
 
   &__name {

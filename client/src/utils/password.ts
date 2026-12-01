@@ -1,22 +1,26 @@
 /**
- * 密码安全规则：≥6 位，须同时包含英文字母与数字（可含中文等其它字符）
- * 注册 / 修改密码共用
+ * 密码规则（个人中心设置/修改密码 & 管理端重置密码共用）。
+ * 放宽规范：1-64 位任意非空字符（不能仅为空白）。
  */
-export const PASSWORD_HINT = '至少 6 位，须包含英文字母和数字'
+export const PASSWORD_MIN_LENGTH = 1
+export const PASSWORD_MAX_LENGTH = 64
+export const PASSWORD_HINT = '1-64 位任意非空字符'
 
-export function isStrongPassword(value: string): boolean {
-  if (!value || value.length < 6) return false
-  const hasLetter = /[A-Za-z]/.test(value)
-  const hasDigit = /\d/.test(value)
-  return hasLetter && hasDigit
+export function isValidPassword(value: string): boolean {
+  if (!value || value.length < PASSWORD_MIN_LENGTH || value.length > PASSWORD_MAX_LENGTH) {
+    return false
+  }
+  return /\S/.test(value)
 }
 
-/** Element Plus 表单校验器；optional=true 时允许空（修改资料不改密） */
+export const isStrongPassword = isValidPassword
+
+/** Element Plus 表单校验器；optional=true 时允许留空（不修改密码） */
 export function passwordRule(optional = false) {
   return {
     validator: (_rule: unknown, value: string, callback: (err?: Error) => void) => {
-      const v = (value || '').trim()
-      if (!v) {
+      const raw = typeof value === 'string' ? value : ''
+      if (!raw) {
         if (optional) {
           callback()
           return
@@ -24,7 +28,11 @@ export function passwordRule(optional = false) {
         callback(new Error('请输入密码'))
         return
       }
-      if (!isStrongPassword(v)) {
+      if (!/\S/.test(raw)) {
+        callback(new Error('密码不能仅包含空格'))
+        return
+      }
+      if (raw.length > PASSWORD_MAX_LENGTH) {
         callback(new Error(PASSWORD_HINT))
         return
       }

@@ -25,7 +25,6 @@ import { UserService } from './user.service';
 import { DanmakuSettingsDto } from './dto/danmaku-settings.dto';
 import { AccountCleanupService } from 'src/account/account-cleanup.service';
 import { RefreshTokenService } from 'src/auth/refresh-token.service';
-import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 
 @Controller('user')
@@ -36,15 +35,6 @@ export class UserController {
     private readonly accountCleanup: AccountCleanupService,
     private readonly refreshTokenService: RefreshTokenService,
   ) {}
-
-  /**
-   * 注册接口
-   * @returns 用户信息(不包含密码)
-   */
-  @Post('register')
-  register(@Body() createUserDto: CreateUserDto) {
-    return this.userService.register(createUserDto);
-  }
 
   /**
    * 上传头像（multipart field 名：file）
@@ -114,7 +104,7 @@ export class UserController {
   }
 
   /**
-   * 通过 id 修改用户数据（昵称/密码/头像 URL）
+   * 通过 id 修改用户数据（用户名/昵称/密码/头像 URL）
    */
   @UseGuards(AuthGuard('jwt'))
   @Patch(':id')

@@ -3,12 +3,29 @@
     <template v-if="isLogin">
       <el-tabs v-model="activeName" class="user-tabs">
         <el-tab-pane label="基本资料" name="userinfo">
+          <el-alert
+            v-if="!hasPassword"
+            class="guest-alert"
+            type="warning"
+            show-icon
+            :closable="false"
+          >
+            <template #title>
+              当前为随机分配的游客账号，尚未设置密码；清理浏览器缓存后将无法找回，
+              <el-button link type="primary" @click="activeName = 'update'">
+                前往设置用户名和密码
+              </el-button>
+            </template>
+          </el-alert>
           <div class="avatar-preview">
             <el-avatar :size="72" :src="currentAvatar" />
             <span class="avatar-preview__label">当前头像</span>
           </div>
           <AppForm :form-item="userInfoItem"></AppForm>
-          <el-button type="danger" @click="logoutClick">退出登录</el-button>
+          <div class="user-actions">
+            <el-button type="primary" plain @click="loginStore.requestLogin()">切换账号</el-button>
+            <el-button type="danger" @click="logoutClick">退出登录</el-button>
+          </div>
         </el-tab-pane>
         <el-tab-pane label="修改信息" name="update">
           <div class="avatar-upload">
@@ -34,7 +51,38 @@
             @confirm="onCropConfirm"
             @closed="revokeCropUrl"
           />
-          <AppForm ref="formRef" v-model="formData" :form-item="updateItem"></AppForm>
+          <el-alert
+            v-if="!hasPassword"
+            class="guest-alert"
+            type="info"
+            show-icon
+            :closable="false"
+            title="当前账号尚未设置密码；设置用户名与密码后，可在任意设备登录并找回当前追番与对话记录。"
+          />
+          <el-form
+            ref="formRef"
+            :model="formData"
+            :rules="updateRules"
+            label-width="100px"
+            label-position="left"
+            class="update-form"
+          >
+            <el-form-item label="用户名" prop="username">
+              <el-input v-model="formData.username" clearable :placeholder="USERNAME_HINT" />
+            </el-form-item>
+            <el-form-item label="用户昵称" prop="nickname">
+              <el-input v-model="formData.nickname" clearable :placeholder="NICKNAME_HINT" />
+            </el-form-item>
+            <el-form-item :label="hasPassword ? '新密码' : '设置密码'" prop="password">
+              <el-input
+                v-model="formData.password"
+                type="password"
+                show-password
+                clearable
+                :placeholder="passwordPlaceholder"
+              />
+            </el-form-item>
+          </el-form>
           <el-button type="primary" :loading="updating" @click="updateClick">确认修改</el-button>
         </el-tab-pane>
         <el-tab-pane label="我的追番" name="collection">
@@ -274,12 +322,13 @@ import {
 } from '@/utils/media-catalog-cache'
 import type { IFormItem } from '@/components/AppForm/type'
 import type { IUserAnime, UserAnimeStatus } from '@/api/types'
-import type { UploadFile } from 'element-plus'
+import type { FormInstance, FormRules, UploadFile } from 'element-plus'
 import AppForm from '@/components/AppForm/AppForm.vue'
 import AuthGate from '@/components/AuthGate/AuthGate.vue'
 import { formatUtcString } from '@/utils/date-format'
 import { PASSWORD_HINT, passwordRule } from '@/utils/password'
 import { NICKNAME_HINT, nicknameRule, normalizeNickname } from '@/utils/nickname'
+import { USERNAME_HINT, normalizeUsername, usernameRule } from '@/utils/username'
 import { appConfirm } from '@/composables/useConfirm'
 import { resolveAvatarUrl } from '@/utils/avatar'
 import { bangumiImage } from '@/utils/bangumi-image'
@@ -327,11 +376,18 @@ const defaultSourceIcon =
 
 const isLogin = computed(() => loginStore.token !== '')
 const userInfo = computed(() => loginStore.userInfo)
+const hasPassword = computed(() => loginStore.hasPassword)
 const currentAvatar = computed(() => resolveAvatarUrl(userInfo.value?.avatar))
 const uploading = ref(false)
 const updating = ref(false)
 const cropVisible = ref(false)
 const cropImageUrl = ref('')
+
+const passwordPlaceholder = computed(() =>
+  hasPassword.value
+    ? `留空表示不修改密码（${PASSWORD_HINT}）`
+    : `设置密码后可在其他设备登录（${PASSWORD_HINT}）`,
+)
 
 /** 释放本地预览 Object URL（幂等，可重复调用） */
 function revokeCropUrl() {
@@ -348,6 +404,11 @@ const roleLabel = computed(() => {
 
 const userInfoItem = computed<IFormItem[]>(() => [
   {
+    field: userInfo.value?.user_id || '',
+    label: '用户 ID',
+    type: 'text',
+  },
+  {
     field: userInfo.value?.username || '',
     label: '用户名',
     type: 'text',
@@ -355,6 +416,11 @@ const userInfoItem = computed<IFormItem[]>(() => [
   {
     field: userInfo.value?.nickname || '',
     label: '用户昵称',
+    type: 'text',
+  },
+  {
+    field: hasPassword.value ? '已设置密码' : '游客（未设密码）',
+    label: '账号状态',
     type: 'text',
   },
   {
@@ -371,79 +437,102 @@ const userInfoItem = computed<IFormItem[]>(() => [
   },
 ])
 
-const updateItem: IFormItem[] = [
-  {
-    field: 'nickname',
-    label: '用户昵称',
-    type: 'input',
-    placeholder: NICKNAME_HINT,
-    rules: [{ required: true, message: '昵称不能为空', trigger: 'blur' }, nicknameRule()],
-  },
-  {
-    field: 'password',
-    label: '新密码',
-    type: 'password',
-    placeholder: PASSWORD_HINT,
-    rules: [{ required: true, message: '请输入新密码', trigger: 'blur' }, passwordRule(false)],
-  },
-]
+const updateRules: FormRules = {
+  username: [{ required: true, message: '用户名不能为空', trigger: 'blur' }, usernameRule(false)],
+  nickname: [{ required: true, message: '昵称不能为空', trigger: 'blur' }, nicknameRule()],
+  password: [passwordRule(true)],
+}
 
 const logoutClick = async () => {
   if (!loginStore.userInfo) return
   const ok = await appConfirm({
     title: '退出登录',
-    message: '确定要退出当前账号吗？',
-    confirmText: '退出',
+    message: hasPassword.value
+      ? '退出后将自动分配新的随机游客账号继续浏览，确定继续吗？'
+      : '当前为未设置密码的游客账号，退出后将自动分配新游客账号且无法再登回当前账号，确定继续吗？',
+    confirmText: '确认退出',
     type: 'danger',
   })
   if (!ok) return
 
   updateUserStatus(loginStore.userInfo.user_id, 0).catch(() => undefined)
-  // 先吊销后端 refreshToken（否则退出后它仍能换新 accessToken），再清本地
-  await loginStore.logoutAction()
+  // 先吊销后端 refreshToken，再清本地并自动分配新的随机游客账号
+  await loginStore.logoutAction(true)
+  syncUpdateForm()
   ElNotification({
     type: 'success',
-    title: '退出成功',
+    title: '已退出并切换为新游客账号',
   })
 }
 
 const formData = ref({
+  username: loginStore.userInfo?.username || '',
   nickname: loginStore.userInfo?.nickname || '',
   password: '',
 })
-const formRef = ref<InstanceType<typeof AppForm>>()
+const formRef = ref<FormInstance>()
+
+function syncUpdateForm() {
+  formData.value = {
+    username: userInfo.value?.username || '',
+    nickname: userInfo.value?.nickname || '',
+    password: '',
+  }
+  void nextTick(() => formRef.value?.clearValidate())
+}
 
 const updateClick = () => {
-  formRef.value?.elFormRef?.validate(async (valid: boolean) => {
-    if (!valid || updating.value) return
+  formRef.value?.validate(async (valid) => {
+    if (!valid || updating.value || !loginStore.userInfo) return
+
+    const nextUsername = normalizeUsername(formData.value.username)
+    const nextNickname = normalizeNickname(formData.value.nickname)
+    const nextPassword = formData.value.password
+
+    const payload: { username?: string; nickname?: string; password?: string } = {}
+    const changedLabels: string[] = []
+    if (nextUsername && nextUsername !== loginStore.userInfo.username) {
+      payload.username = nextUsername
+      changedLabels.push('用户名')
+    }
+    if (nextNickname && nextNickname !== loginStore.userInfo.nickname) {
+      payload.nickname = nextNickname
+      changedLabels.push('昵称')
+    }
+    if (nextPassword) {
+      payload.password = nextPassword
+      changedLabels.push('密码')
+    }
+
+    if (changedLabels.length === 0) {
+      ElNotification({
+        type: 'info',
+        title: '未做任何修改',
+      })
+      return
+    }
 
     const ok = await appConfirm({
       title: '确认修改',
-      message: '将更新昵称与密码，确定继续吗？',
+      message: `将更新${changedLabels.join('、')}，确定继续吗？`,
       confirmText: '确认修改',
     })
     if (!ok) return
 
-    const payload = {
-      nickname: normalizeNickname(formData.value.nickname),
-      password: formData.value.password,
-    }
-
     updating.value = true
     try {
-      await loginStore.updateUserAction(loginStore.userInfo!.user_id, payload)
+      await loginStore.updateUserAction(loginStore.userInfo.user_id, payload)
       ElNotification({
         type: 'success',
         title: '更新成功',
       })
-      const newPassword = payload.password
       formData.value.password = ''
-      // 改密会吊销该用户全部 refreshToken（含本机）；用新密码静默重登，避免 accessToken 到期后被登出
-      if (newPassword) {
+      // 改密会吊销该用户全部 refreshToken（含本机）；用最新用户名与新密码静默重登
+      if (payload.password) {
         try {
           await loginStore.loginAction({
             username: loginStore.userInfo!.username,
-            password: newPassword,
+            password: payload.password,
           })
         } catch {
           ElNotification({
@@ -453,6 +542,7 @@ const updateClick = () => {
           })
         }
       }
+      syncUpdateForm()
     } catch {
       // 拦截器已提示
     } finally {
@@ -751,10 +841,22 @@ function ensureTabData(name: string) {
   if (name === 'sources') {
     loadSources().then(() => loadCatalog(false))
   }
-  if (name === 'update' && userInfo.value?.nickname) {
-    formData.value.nickname = userInfo.value.nickname
+  if (name === 'update') {
+    syncUpdateForm()
   }
 }
+
+// 切换账号或退出重分配游客后，同步更新表单与当前分区数据
+watch(
+  () => loginStore.userInfo?.user_id,
+  (uid, prevUid) => {
+    if (!uid || uid === prevUid) return
+    syncUpdateForm()
+    catalogRaw.value = []
+    sources.value = []
+    ensureTabData(activeName.value)
+  },
+)
 
 /** 把 ?tab= 同步到当前分区；返回是否真的发生了切换 */
 function applyTabFromQuery(): boolean {
@@ -857,6 +959,26 @@ async function onCancel(bangumiId: number) {
 }
 :deep(.el-tabs__active-bar) {
   background-color: var(--primary-color);
+}
+
+.guest-alert {
+  max-width: 520px;
+  margin-bottom: 16px;
+}
+
+.user-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.update-form {
+  width: 80%;
+  max-width: 420px;
+
+  :deep(.el-form-item__label) {
+    color: var(--font-unactive-color);
+  }
 }
 
 .avatar-preview {

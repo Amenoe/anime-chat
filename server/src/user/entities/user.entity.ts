@@ -3,14 +3,14 @@ import {
   Column,
   CreateDateColumn,
   Entity,
-  PrimaryGeneratedColumn,
+  PrimaryColumn,
 } from 'typeorm';
-import { Exclude } from 'class-transformer';
+import { Exclude, Expose } from 'class-transformer';
 import * as bcrypt from 'bcryptjs';
 
 @Entity('user')
 export class User {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryColumn({ length: 36 })
   user_id: string;
 
   @Column({ unique: true })
@@ -48,6 +48,12 @@ export class User {
 
   @CreateDateColumn({ type: 'datetime' })
   create_time: Date;
+
+  /** 是否已设置密码（免 DB 改表：游客落库空串，序列化自动带出） */
+  @Expose()
+  get has_password(): boolean {
+    return Boolean(this.password);
+  }
 
   /** 仅插入时加密；更新密码在 service 中显式 hash，避免 BeforeUpdate 二次加密 */
   @BeforeInsert()

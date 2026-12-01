@@ -3,6 +3,7 @@ import { createApp } from 'vue'
 import App from './App.vue'
 import router from './router'
 import pinia, { setupRouter } from './stores'
+import { useLoginStore } from './stores/modules/login'
 import { useTheme } from './composables/useTheme'
 import { initTrack, vTrack } from './utils/track'
 
@@ -24,18 +25,32 @@ import 'element-plus/es/components/message/style/css'
 // 挂载前同步主题：<html data-theme> 决定走哪套颜色令牌
 useTheme().initTheme()
 
-const app = createApp(App)
-app.use(pinia)
-setupRouter()
-app.use(router)
+async function bootstrap() {
+  const app = createApp(App)
+  app.use(pinia)
+  setupRouter()
 
-// 埋点：v-track 自定义指令 + 关闭页面时补发队列（用法见 utils/track.ts 顶部注释）
-app.directive('track', vTrack)
-initTrack()
+  // 首屏无本地登录态时静默分配随机游客账号，确保 AI / 追番 / 放映室开箱即用
+  const loginStore = useLoginStore()
+  if (!loginStore.token) {
+    await Promise.race([
+      loginStore.ensureGuestLogin(),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 5000)),
+    ])
+  }
 
-// 注册所有图标（模板动态 <component :is="name"> 依赖全局注册）
-for (const [key, component] of (Object as any).entries(ElementPlusIconsVue)) {
-  app.component(key, component)
+  app.use(router)
+
+  // 埋点：v-track 自定义指令 + 关闭页面时补发队列（用法见 utils/track.ts 顶部注释）
+  app.directive('track', vTrack)
+  initTrack()
+
+  // 注册所有图标（模板动态 <component :is="name"> 依赖全局注册）
+  for (const [key, component] of (Object as any).entries(ElementPlusIconsVue)) {
+    app.component(key, component)
+  }
+
+  app.mount('#app')
 }
 
-app.mount('#app')
+void bootstrap()

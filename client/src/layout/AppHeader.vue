@@ -19,27 +19,29 @@
               <el-icon><component :is="item.icon" /></el-icon>
               {{ item.label }}
             </el-dropdown-item>
+            <el-dropdown-item divided command="__switch__">
+              <el-icon><Switch /></el-icon>
+              切换账号
+            </el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
 
       <!-- 未登录：点头像弹登录框 -->
       <el-avatar v-else class="avatar" :size="28" :src="avatarUrl" @click="showLoginDialog" />
-      <LoginDialog ref="loginRef" @go-register="showRegisterDialog"></LoginDialog>
-      <RegisterDialog ref="registerRef"></RegisterDialog>
+      <LoginDialog ref="loginRef"></LoginDialog>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import LoginDialog from '@/components/Login/LoginDialog.vue'
-import RegisterDialog from '@/components/Login/RegisterDialog.vue'
 import router from '@/router'
 import { useLoginStore } from '@/stores/modules/login'
 import { resolveAvatarUrl } from '@/utils/avatar'
 import { useLeaveRoomGuard } from '@/composables/useLeaveRoomGuard'
 import { useTheme } from '@/composables/useTheme'
-import { Connection, Edit, Moon, Star, Sunny, User } from '@element-plus/icons-vue'
+import { Connection, Edit, Moon, Star, Sunny, Switch, User } from '@element-plus/icons-vue'
 
 const GUEST_AVATAR = 'https://cube.elemecdn.com/3/7c/3ea6beec64369c2642b92c6726f1epng.png'
 
@@ -64,7 +66,6 @@ const avatarUrl = computed(() => {
 
 //组件实例
 const loginRef = ref<InstanceType<typeof LoginDialog>>()
-const registerRef = ref<InstanceType<typeof LoginDialog>>()
 
 /** 进入个人中心指定分区；在放映室中先过一次离开确认 */
 async function goUserTab(tab: string) {
@@ -74,7 +75,12 @@ async function goUserTab(tab: string) {
 }
 
 function onMenuCommand(command: string | number | object) {
-  void goUserTab(String(command))
+  const cmd = String(command)
+  if (cmd === '__switch__') {
+    showLoginDialog()
+    return
+  }
+  void goUserTab(cmd)
 }
 
 const showLoginDialog = () => {
@@ -84,15 +90,11 @@ const showLoginDialog = () => {
 watch(
   () => loginStore.loginPromptSeq,
   () => {
-    if (!isLogin.value && loginRef.value) {
+    if (loginRef.value) {
       loginRef.value.dialogVisible = true
     }
   },
 )
-
-const showRegisterDialog = () => {
-  registerRef.value!.dialogVisible = true
-}
 </script>
 
 <style scoped lang="less">

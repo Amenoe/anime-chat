@@ -5,15 +5,31 @@ import {
   IsOptional,
   IsString,
   Matches,
+  MaxLength,
+  MinLength,
   ValidateIf,
 } from 'class-validator';
+import {
+  normalizeUsername,
+  PASSWORD_HINT,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_NOT_BLANK_PATTERN,
+  USERNAME_HINT,
+  USERNAME_PATTERN,
+} from '../credentials';
 import { IsNickname, normalizeNickname } from '../nickname';
 
-/** ≥6 位，须含字母与数字（有值才校验） */
-const PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d).{6,}$/;
-
-/** 允许用户自改的字段（禁止改 username / role） */
+/** 允许用户自改的字段（支持改 username/nickname/password/avatar，严禁改 role） */
 export class UpdateUserDto {
+  /** 登录用户名：支持中文、字母、数字、下划线/连字符 2-20 位，唯一校验 */
+  @IsOptional()
+  @Transform(({ value }) => normalizeUsername(value))
+  @ValidateIf((_, v) => v !== undefined && v !== null && v !== '')
+  @IsString({ message: '用户名格式不正确' })
+  @Matches(USERNAME_PATTERN, { message: USERNAME_HINT })
+  username?: string;
+
   /** 昵称只做长度与换行限制，空格/标点/emoji 都允许（规则见 `../nickname.ts`） */
   @IsOptional()
   @Transform(({ value }) => normalizeNickname(value))
@@ -21,12 +37,13 @@ export class UpdateUserDto {
   @IsNickname()
   nickname?: string;
 
+  /** 密码规则放宽：1-64 位非空白字符 */
   @IsOptional()
   @ValidateIf((_, v) => v !== undefined && v !== null && v !== '')
-  @IsString()
-  @Matches(PASSWORD_PATTERN, {
-    message: '密码至少 6 位，须包含英文字母和数字',
-  })
+  @IsString({ message: '密码格式不正确' })
+  @MinLength(PASSWORD_MIN_LENGTH, { message: PASSWORD_HINT })
+  @MaxLength(PASSWORD_MAX_LENGTH, { message: PASSWORD_HINT })
+  @Matches(PASSWORD_NOT_BLANK_PATTERN, { message: '密码不能仅包含空格' })
   password?: string;
 
   @IsOptional()
@@ -48,13 +65,13 @@ export class UpdateUserDto {
  * 任何登录用户都能把自己改成 root**。这是本项目最致命的一处提权面。
  *
  * 光靠注释守不住（下一个人可能顺手加个 `@IsOptional() role?: string`），
- * 所以在这里做一次**编译期**断言：`UpdateUserDto` 上一旦出现 `role` 或 `username`，
+ * 所以在这里做一次**编译期**断言：`UpdateUserDto` 上一旦出现 `role`，
  * 下面的类型就会变成 `never`，赋值 `true` 直接**编译失败**。
  *
  * 另外全局 `ValidationPipe` 开了 `forbidNonWhitelisted`，所以请求里多传 `role`
- * 会直接 400（而不是被静默忽略）—— 这条行为在 `scripts/auth-e2e.mjs` 里有断言。
+ * 会直接 400（而不是被静默忽略）—— 这条行为在 `scripts/admin-e2e.mjs` 里有断言。
  */
-type PrivilegedUserField = 'role' | 'username';
+type PrivilegedUserField = 'role';
 type LeakedField = Extract<keyof UpdateUserDto, PrivilegedUserField>;
 export const _assertNoPrivilegedFieldInUpdateDto: LeakedField extends never
   ? true

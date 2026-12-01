@@ -10,10 +10,14 @@ import {
   Max,
   MaxLength,
   Min,
+  MinLength,
 } from 'class-validator';
-
-/** 与注册/改密保持同一套规则：≥6 位，须含字母与数字 */
-export const PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d).{6,}$/;
+import {
+  PASSWORD_HINT,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_NOT_BLANK_PATTERN,
+} from 'src/user/credentials';
 
 /** 角色取值，与 `user.role` 的 enum 一致 */
 export const USER_ROLES = ['root', 'user'] as const;
@@ -77,8 +81,8 @@ export class ChangeUserRoleDto {
 export class ResetPasswordDto {
   @IsNotEmpty({ message: '请输入新密码' })
   @IsString()
-  @Matches(PASSWORD_PATTERN, {
-    message: '密码至少 6 位，须包含英文字母和数字',
-  })
+  @MinLength(PASSWORD_MIN_LENGTH, { message: PASSWORD_HINT })
+  @MaxLength(PASSWORD_MAX_LENGTH, { message: PASSWORD_HINT })
+  @Matches(PASSWORD_NOT_BLANK_PATTERN, { message: '密码不能仅包含空格' })
   newPassword: string;
 }

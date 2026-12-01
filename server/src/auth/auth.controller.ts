@@ -14,10 +14,28 @@ import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { LogoutDto } from './dto/logout.dto';
 import { RefreshDto } from './dto/refresh.dto';
+import { GuestRateLimiter } from './guest-rate-limit';
 
 @Controller('auth')
 export class AuthController {
+  private readonly guestRateLimiter = new GuestRateLimiter();
+
   constructor(private readonly authService: AuthService) {}
+
+  /** 游客自动建号并登录：分配 8 位短 ID 与随机「用户_xxxxxx」，签发双 token */
+  @UseInterceptors(ClassSerializerInterceptor)
+  @HttpCode(200)
+  @Post('guest')
+  async guest(@Req() req, @Headers('user-agent') userAgent?: string) {
+    const forwarded = req.headers?.['x-forwarded-for'];
+    const rawIp =
+      (Array.isArray(forwarded) ? forwarded[0] : forwarded) ||
+      req.ip ||
+      req.socket?.remoteAddress ||
+      '';
+    this.guestRateLimiter.consume(rawIp);
+    return await this.authService.createGuestSession(userAgent || '');
+  }
 
   /** 登录：Local 策略校验账号密码，成功签发 accessToken + refreshToken */
   @UseGuards(AuthGuard('local'))

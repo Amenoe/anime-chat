@@ -161,6 +161,8 @@ export interface IAdminUser {
   /** 封禁原因，展示给被封的人 */
   disabled_reason: string | null
   create_time: string
+  /** 是否已设置密码（false 表示未设密游客） */
+  has_password?: boolean
 }
 
 /** 列表筛选条件。空值不传（axios 会丢掉 `undefined`，但 `false` 会保留） */

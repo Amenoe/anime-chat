@@ -54,9 +54,8 @@
     <AppConfirmHost />
     <!-- 全局 AI 悬浮气泡：除 /ai 与全屏放映室外的页面都可用 -->
     <AiFab />
-    <!-- 移动端登录弹窗宿主（复用 AppHeader 的逻辑） -->
-    <LoginDialog v-if="isMobile" ref="loginRef" @go-register="showRegisterDialog" />
-    <RegisterDialog v-if="isMobile" ref="registerRef" />
+    <!-- 移动端登录/切换账号弹窗宿主（复用 AppHeader 的逻辑） -->
+    <LoginDialog v-if="isMobile" ref="loginRef" />
   </div>
 </template>
 
@@ -67,7 +66,6 @@ import AppHeader from '@/layout/AppHeader.vue'
 import AppConfirmHost from '@/components/AppConfirm/AppConfirmHost.vue'
 import AiFab from '@/components/AiFab/AiFab.vue'
 import LoginDialog from '@/components/Login/LoginDialog.vue'
-import RegisterDialog from '@/components/Login/RegisterDialog.vue'
 import { ArrowLeft, Moon, Sunny } from '@element-plus/icons-vue'
 import { useRouteStore } from '@/stores/modules/route'
 import { useLoginStore } from '@/stores/modules/login'
@@ -110,7 +108,6 @@ const avatarUrl = computed(() => {
 })
 
 const loginRef = ref<InstanceType<typeof LoginDialog>>()
-const registerRef = ref<InstanceType<typeof LoginDialog>>()
 
 function onAvatarClick() {
   if (isLogin.value) {
@@ -129,14 +126,10 @@ async function onMobileNavClick(e: MouseEvent, routeName: string) {
   router.push({ name: routeName })
 }
 
-function showRegisterDialog() {
-  registerRef.value!.dialogVisible = true
-}
-
 watch(
   () => loginStore.loginPromptSeq,
   () => {
-    if (isMobile.value && !isLogin.value && loginRef.value) {
+    if (isMobile.value && loginRef.value) {
       loginRef.value.dialogVisible = true
     }
   },

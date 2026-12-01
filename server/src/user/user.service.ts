@@ -8,13 +8,13 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import { extname } from 'path';
-import { CreateUserDto } from './dto/create-user.dto';
 import { DanmakuSettingsDto } from './dto/danmaku-settings.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { User } from './entities/user.entity';
 import { MinioService } from '../storage/minio.service';
 import { minioConfig } from '../core/config/config';
 import { RefreshTokenService } from '../auth/refresh-token.service';
+import { generateGuestUsername, generateUserId } from '../utils/id';
 
 /** multer 内存存储的文件形状（避免强依赖 @types/multer） */
 export type UploadedAvatarFile = {
@@ -34,6 +34,23 @@ const AVATAR_MIME = new Set([
 ]);
 const AVATAR_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp']);
 
+const GUEST_CREATE_MAX_ATTEMPTS = 8;
+
+function isDuplicateEntryError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as {
+    code?: unknown;
+    errno?: unknown;
+    driverError?: { code?: unknown; errno?: unknown };
+  };
+  return (
+    e.code === 'ER_DUP_ENTRY' ||
+    e.errno === 1062 ||
+    e.driverError?.code === 'ER_DUP_ENTRY' ||
+    e.driverError?.errno === 1062
+  );
+}
+
 @Injectable()
 export class UserService {
   constructor(
@@ -43,30 +60,40 @@ export class UserService {
     private readonly refreshTokenService: RefreshTokenService,
   ) {}
 
-  async register(createUserDto: CreateUserDto) {
-    const { username, password, nickname, avatar } = createUserDto;
-    const existUser = await this.userRepository.findOne({
-      where: { username },
-    });
-    if (existUser) {
-      throw new HttpException('用户名已存在', HttpStatus.BAD_REQUEST);
-    }
+  /**
+   * 创建随机游客账号（8 位短 ID + `用户_xxxxxx`，空密码落库）。
+   * 若随机 ID 或随机用户名碰撞唯一键，自动重试。
+   */
+  async createGuest(): Promise<User> {
+    for (let i = 0; i < GUEST_CREATE_MAX_ATTEMPTS; i++) {
+      const userId = generateUserId();
+      const username = generateGuestUsername(6);
+      const guest = this.userRepository.create({
+        user_id: userId,
+        username,
+        nickname: username,
+        password: '',
+        avatar: '',
+        role: 'user',
+        status: 1,
+      });
 
-    const newUser = this.userRepository.create({
-      username,
-      password,
-      nickname,
-      avatar: avatar || '',
-      role: 'user',
-      status: 0,
-    });
-
-    try {
-      const data = await this.userRepository.save(newUser);
-      return data;
-    } catch (error) {
-      throw new HttpException('服务器出错', HttpStatus.INTERNAL_SERVER_ERROR);
+      try {
+        return await this.userRepository.save(guest);
+      } catch (error) {
+        if (isDuplicateEntryError(error) && i < GUEST_CREATE_MAX_ATTEMPTS - 1) {
+          continue;
+        }
+        throw new HttpException(
+          '创建游客账号失败',
+          HttpStatus.INTERNAL_SERVER_ERROR,
+        );
+      }
     }
+    throw new HttpException(
+      '创建游客账号失败',
+      HttpStatus.INTERNAL_SERVER_ERROR,
+    );
   }
 
   /** 读取弹幕偏好；未设置时返回 `{}` 方便前端直接补默认值 */
@@ -115,6 +142,15 @@ export class UserService {
     }
 
     const patch: Partial<User> = {};
+    if (update.username !== undefined && update.username !== exist.username) {
+      const conflict = await this.userRepository.findOne({
+        where: { username: update.username },
+      });
+      if (conflict && conflict.user_id !== id) {
+        throw new BadRequestException('用户名已存在');
+      }
+      patch.username = update.username;
+    }
     if (update.nickname !== undefined) patch.nickname = update.nickname;
     if (update.avatar !== undefined) patch.avatar = update.avatar;
     if (update.status !== undefined) patch.status = update.status;
@@ -127,9 +163,16 @@ export class UserService {
       throw new BadRequestException('没有可更新的字段');
     }
 
-    const result = await this.userRepository.update(id, patch);
-    if (result.affected === 0) {
-      throw new BadRequestException('更新失败');
+    try {
+      const result = await this.userRepository.update(id, patch);
+      if (result.affected === 0) {
+        throw new BadRequestException('更新失败');
+      }
+    } catch (error) {
+      if (isDuplicateEntryError(error)) {
+        throw new BadRequestException('用户名已存在');
+      }
+      throw error;
     }
     // 改密后吊销全部 refreshToken：其他设备的会话无法再静默续期
     if (patch.password) {

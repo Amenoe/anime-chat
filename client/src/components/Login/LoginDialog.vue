@@ -2,22 +2,32 @@
   <el-dialog
     v-model="dialogVisible"
     class="login-dialog"
-    title="用户登录"
+    :title="isLogin ? '切换账号' : '用户登录'"
     center
     :close-on-click-modal="false"
+    @open="onOpen"
   >
+    <el-alert
+      v-if="isLogin && !hasPassword"
+      class="login-guest-tip"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="当前为随机游客账号且未设置密码，切换账号后将无法登回当前账号"
+    />
     <el-form
       ref="loginRef"
       label-position="left"
       class="login-form"
       :rules="loginRules"
       :model="loginForm"
+      @keyup.enter="loginClick"
     >
       <el-form-item prop="username">
         <el-input
           v-model="loginForm.username"
           prefix-icon="User"
-          placeholder="请输入账号"
+          placeholder="请输入用户名（支持中文或英文账号）"
         ></el-input>
       </el-form-item>
       <el-form-item prop="password">
@@ -28,25 +38,26 @@
           show-password
         ></el-input>
       </el-form-item>
-      <el-button type="primary" :loading="loggingIn" @click="loginClick"> 立即登录 </el-button>
+      <el-button type="primary" :loading="loggingIn" @click="loginClick">
+        {{ isLogin ? '立即切换' : '立即登录' }}
+      </el-button>
     </el-form>
-    <template #footer>
-      <span class="dialog-footer">
-        还没有账号？<span class="register" @click="registerClick">点击注册</span>
-      </span>
-    </template>
   </el-dialog>
 </template>
 
 <script setup lang="ts">
 import { useLoginStore } from '@/stores/modules/login'
+import { appConfirm } from '@/composables/useConfirm'
 import type { FormInstance } from 'element-plus'
+
 const dialogVisible = ref(false)
 const loginStore = useLoginStore()
 const router = useRouter()
 const route = useRoute()
 
 const loginRef = ref<FormInstance>()
+const isLogin = computed(() => loginStore.token !== '')
+const hasPassword = computed(() => loginStore.hasPassword)
 
 const loginForm = ref({
   username: '',
@@ -54,28 +65,47 @@ const loginForm = ref({
 })
 
 const loginRules = {
-  username: [
-    { required: true, trigger: 'blur', message: '请输入您的账号' },
-    {
-      pattern: /^[A-Za-z0-9]{3,10}$/,
-      trigger: 'blur',
-      message: '请输入3到10位字母或数字',
-    },
-  ],
+  username: [{ required: true, trigger: 'blur', message: '请输入您的账号' }],
   password: [{ required: true, trigger: 'blur', message: '请输入您的密码' }],
+}
+
+function onOpen() {
+  loginForm.value.username = ''
+  loginForm.value.password = ''
+  void nextTick(() => loginRef.value?.clearValidate())
 }
 
 const loggingIn = ref(false)
 const loginClick = () => {
   loginRef.value?.validate(async (valid) => {
     if (!valid || loggingIn.value) return
+
+    if (isLogin.value && !hasPassword.value) {
+      const ok = await appConfirm({
+        title: '确认切换账号',
+        message: '当前为未设置密码的游客账号，切换后将无法再登回当前游客账号，确定继续吗？',
+        confirmText: '继续切换',
+        type: 'danger',
+      })
+      if (!ok) return
+    }
+
     loggingIn.value = true
+    const switching = isLogin.value
     try {
-      await loginStore.loginAction(loginForm.value)
+      const payload = {
+        username: loginForm.value.username.trim(),
+        password: loginForm.value.password,
+      }
+      if (switching) {
+        await loginStore.switchAccountAction(payload)
+      } else {
+        await loginStore.loginAction(payload)
+      }
       dialogVisible.value = false
       ElNotification({
         type: 'success',
-        title: '登录成功',
+        title: switching ? '切换账号成功' : '登录成功',
       })
       const redirect = loginStore.consumePendingRedirect()
       if (redirect && redirect !== route.fullPath) {
@@ -87,12 +117,6 @@ const loginClick = () => {
       loggingIn.value = false
     }
   })
-}
-const emit = defineEmits(['goRegister'])
-
-const registerClick = () => {
-  dialogVisible.value = false
-  emit('goRegister')
 }
 
 defineExpose({
@@ -106,11 +130,17 @@ defineExpose({
 // 因为对话框是使用Teleport渲染的，所以用在全局写样式
 .login-dialog {
   width: 400px;
+  max-width: 92vw;
   background-color: var(--bg-color);
   border-radius: var(--df-radius);
   .el-dialog__title {
     font-weight: 700;
     color: var(--font-color);
+  }
+
+  .login-guest-tip {
+    width: @input-width;
+    margin: 0 auto 14px;
   }
 
   .login-form {
@@ -129,13 +159,6 @@ defineExpose({
       height: @input-height;
       margin-bottom: 8px;
     }
-  }
-}
-
-.dialog-footer {
-  .register {
-    cursor: pointer;
-    color: var(--primary-color);
   }
 }
 </style>

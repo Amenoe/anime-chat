@@ -89,12 +89,6 @@ export interface ILogin {
   password: string
 }
 
-export interface IRegister {
-  username: string
-  nickname: string
-  password: string
-}
-
 export interface ILoginData {
   user_id: string
   username: string
@@ -116,6 +110,8 @@ export interface IUserInfo {
   role: string
   status: number
   create_time: string
+  /** 是否已设置登录密码（游客自动建号时为 false） */
+  has_password?: boolean
 }
 
 /** 追番状态：想看 / 在看 / 看完 */

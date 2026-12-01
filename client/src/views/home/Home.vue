@@ -49,6 +49,15 @@ onMounted(() => {
       liveRooms.value = []
     })
 })
+
+watch(
+  () => loginStore.userInfo?.user_id,
+  (uid, prevUid) => {
+    if (uid && uid !== prevUid) {
+      void userAnimeStore.ensureStatusIndex(true).catch(() => undefined)
+    }
+  },
+)
 </script>
 
 <style scoped lang="less">

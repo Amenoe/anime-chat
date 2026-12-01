@@ -1,4 +1,12 @@
-import { getUserInfo, login, logout, refreshToken, updateUserInfo, uploadAvatar } from '@/api/login'
+import {
+  getUserInfo,
+  guestLogin,
+  login,
+  logout,
+  refreshToken,
+  updateUserInfo,
+  uploadAvatar,
+} from '@/api/login'
 import { defineStore } from 'pinia'
 import type { apiType } from '../types'
 import localCache from '@/utils/cache'
@@ -19,10 +27,14 @@ export const useLoginStore = defineStore('login', () => {
   const token = ref('')
   const accessToken = ref('')
   const refreshTokenValue = ref('')
+  const guestBootstrapping = ref(false)
+  let guestInitPromise: Promise<boolean> | null = null
   /** 登录后自动回跳目标（如未登录打开放映室/点播室邀请链接） */
   const pendingRedirect = ref(sanitizeRedirect(sessionStorage.getItem(REDIRECT_STORAGE_KEY)))
-  /** 递增信号：通知顶栏/移动端宿主弹出登录框 */
+  /** 递增信号：通知顶栏/移动端宿主弹出登录/切换账号框 */
   const loginPromptSeq = ref(0)
+
+  const hasPassword = computed(() => userInfo.value?.has_password !== false)
 
   function setPendingRedirect(path?: string | null) {
     const safe = sanitizeRedirect(path)
@@ -43,7 +55,7 @@ export const useLoginStore = defineStore('login', () => {
     return target
   }
 
-  /** 记录待回跳路径并唤起全局登录弹窗 */
+  /** 记录待回跳路径并唤起全局登录/切换账号弹窗 */
   function requestLogin(redirect?: string) {
     if (redirect) setPendingRedirect(redirect)
     loginPromptSeq.value += 1
@@ -52,6 +64,43 @@ export const useLoginStore = defineStore('login', () => {
   function setUserInfo(data: IUserInfo) {
     userInfo.value = data
     localCache.setCache('userInfo', data)
+  }
+
+  function setTokens(data: { token?: string; accessToken?: string; refreshToken?: string }) {
+    const access = data.accessToken || data.token || ''
+    token.value = access
+    accessToken.value = access
+    refreshTokenValue.value = data.refreshToken || ''
+    localCache.setCache('token', access)
+    if (data.refreshToken) localCache.setCache('refreshToken', data.refreshToken)
+  }
+
+  /** 本地无登录态时自动静默申请随机游客账号；并发调用复用同一请求 */
+  async function ensureGuestLogin(): Promise<boolean> {
+    if (token.value) return true
+    if (guestInitPromise) return guestInitPromise
+
+    guestBootstrapping.value = true
+    guestInitPromise = (async () => {
+      try {
+        const data = await guestLogin()
+        setTokens(data)
+        if (data.user) {
+          setUserInfo(data.user)
+        } else {
+          const userInfoData = await getUserInfo(data.user_id)
+          setUserInfo(userInfoData)
+        }
+        return true
+      } catch {
+        return false
+      } finally {
+        guestBootstrapping.value = false
+        guestInitPromise = null
+      }
+    })()
+
+    return guestInitPromise
   }
 
   async function loginAction(data: apiType.ILogin) {
@@ -67,13 +116,14 @@ export const useLoginStore = defineStore('login', () => {
     }
   }
 
-  function setTokens(data: { token?: string; accessToken?: string; refreshToken?: string }) {
-    const access = data.accessToken || data.token || ''
-    token.value = access
-    accessToken.value = access
-    refreshTokenValue.value = data.refreshToken || ''
-    localCache.setCache('token', access)
-    if (data.refreshToken) localCache.setCache('refreshToken', data.refreshToken)
+  /** 切换账号：先登录目标账号再尽量吊销上一个账号的 refreshToken */
+  async function switchAccountAction(data: apiType.ILogin) {
+    const prevRefresh = refreshTokenValue.value || localCache.getCache('refreshToken')
+    const prevUserId = userInfo.value?.user_id
+    await loginAction(data)
+    if (prevRefresh && userInfo.value?.user_id !== prevUserId) {
+      void logout(prevRefresh).catch(() => undefined)
+    }
   }
 
   async function refreshAction() {
@@ -121,9 +171,9 @@ export const useLoginStore = defineStore('login', () => {
 
   /**
    * 主动登出：先让后端吊销 refreshToken（否则该 token 仍可换新 accessToken），
-   * 后端不可用也保证本地登出成功。
+   * 再清理本地并默认自动分配新的随机游客账号继续浏览。
    */
-  async function logoutAction() {
+  async function logoutAction(recreateGuest = true) {
     const value = refreshTokenValue.value || localCache.getCache('refreshToken')
     try {
       if (value) await logout(value)
@@ -132,6 +182,9 @@ export const useLoginStore = defineStore('login', () => {
     } finally {
       logoutLocal()
     }
+    if (recreateGuest) {
+      await ensureGuestLogin()
+    }
   }
 
   return {
@@ -139,12 +192,16 @@ export const useLoginStore = defineStore('login', () => {
     accessToken,
     refreshToken: refreshTokenValue,
     userInfo,
+    hasPassword,
+    guestBootstrapping,
     pendingRedirect,
     loginPromptSeq,
     setPendingRedirect,
     consumePendingRedirect,
     requestLogin,
+    ensureGuestLogin,
     loginAction,
+    switchAccountAction,
     loadLocalLogin,
     updateUserAction,
     uploadAvatarAction,

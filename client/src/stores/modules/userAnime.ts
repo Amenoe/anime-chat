@@ -128,14 +128,16 @@ export const useUserAnimeStore = defineStore('userAnime', () => {
     return STATUS_LABEL[status]
   }
 
-  // 登出后清掉追番缓存，避免切号看到上一位用户的追番状态
+  // 登出或切换账号后清掉追番缓存，避免看到上一位用户的追番状态
   watch(
-    () => loginStore.token,
-    (token) => {
-      if (!token) {
+    () => [loginStore.token, loginStore.userInfo?.user_id] as const,
+    ([token, userId], [prevToken, prevUserId]) => {
+      if (!token || (userId && prevUserId && userId !== prevUserId)) {
         list.value = []
         current.value = null
         itemsById.value = {}
+        indexLoaded.value = false
+      } else if (token && !prevToken) {
         indexLoaded.value = false
       }
     },

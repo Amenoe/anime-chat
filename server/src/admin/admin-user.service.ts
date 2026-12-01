@@ -34,8 +34,8 @@ export interface AdminActor {
  *
  * 刻意显式列出而不是 `find()` 整行：`password` 目前靠实体上的 `@Exclude()` +
  * `ClassSerializerInterceptor` 保护，而那个拦截器**只挂在 `UserController` 上**。
- * 新 controller 忘了挂，密码就直接漏出去了 —— 显式 select 一次，
- * 比「记得挂拦截器」可靠得多。
+ * 新 controller 忘了挂，密码就直接漏出去了 —— 查询 `u.password` 仅在服务内转换为
+ * `has_password` 布尔值，映射出白名单对象后再返回，绝不把 `password` 属性放到响应里。
  */
 const USER_FIELDS = [
   'user_id',
@@ -48,6 +48,21 @@ const USER_FIELDS = [
   'disabled_reason',
   'create_time',
 ] as const;
+
+function toAdminUserView(row: User) {
+  return {
+    user_id: row.user_id,
+    username: row.username,
+    nickname: row.nickname,
+    avatar: row.avatar,
+    role: row.role,
+    status: row.status,
+    disabled_at: row.disabled_at,
+    disabled_reason: row.disabled_reason,
+    create_time: row.create_time,
+    has_password: Boolean(row.password),
+  };
+}
 
 /**
  * 转义 LIKE 的通配符。
@@ -77,7 +92,7 @@ export class AdminUserService {
 
     const qb = this.userRepo
       .createQueryBuilder('u')
-      .select(USER_FIELDS.map((f) => `u.${f}`));
+      .select([...USER_FIELDS.map((f) => `u.${f}`), 'u.password']);
 
     if (query.keyword?.trim()) {
       const kw = `%${escapeLike(query.keyword.trim())}%`;
@@ -101,17 +116,17 @@ export class AdminUserService {
       .take(size)
       .getManyAndCount();
 
-    return { items, total, page, size };
+    return { items: items.map(toAdminUserView), total, page, size };
   }
 
   /** 详情：基础信息 + 数据规模，便于判断「这个号是不是该清」 */
   async detail(id: string) {
-    const user = await this.userRepo
+    const row = await this.userRepo
       .createQueryBuilder('u')
-      .select(USER_FIELDS.map((f) => `u.${f}`))
+      .select([...USER_FIELDS.map((f) => `u.${f}`), 'u.password'])
       .where('u.user_id = :id', { id })
       .getOne();
-    if (!user) {
+    if (!row) {
       throw new NotFoundException('用户不存在');
     }
 
@@ -124,7 +139,10 @@ export class AdminUserService {
       this.conn.getRepository(UserAnime).count({ where: { user_id: id } }),
     ]);
 
-    return { user, stats: { conversations, messages, events, animes } };
+    return {
+      user: toAdminUserView(row),
+      stats: { conversations, messages, events, animes },
+    };
   }
 
   /**

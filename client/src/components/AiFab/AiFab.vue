@@ -216,6 +216,19 @@ watch(open, (visible) => {
   }
 })
 
+// 切换账号后清理旧会话缓存，抽屉展开时立即拉取新账号数据
+watch(
+  () => loginStore.userInfo?.user_id,
+  (uid, prevUid) => {
+    if (uid === prevUid) return
+    store.reset()
+    if (uid && open.value) {
+      void store.fetchConversations()
+      void userAnimeStore.ensureStatusIndex(true).catch(() => undefined)
+    }
+  },
+)
+
 // 从悬浮抽屉点卡片跳详情或「一起看」进放映室后自动收起抽屉
 watch(
   () => route.fullPath,

@@ -21,7 +21,7 @@
 | 启动 | `pnpm dev` | `pnpm start:dev` | `mvn spring-boot:run` |
 | 类型检查 | `pnpm type-check` | `pnpm exec tsc --noEmit -p tsconfig.build.json` | `mvn -q -B clean compile` |
 | 构建 | `pnpm build`（type-check + build-only） | `pnpm run build` | `mvn -B package -DskipTests` |
-| 测试 | 无单测框架（UI 靠浏览器实测） | `CI=true pnpm test`（9 套 40 用例）；`pnpm run e2e:{auth,admin,core}` | `mvn test`（`BangumiClientTest` 联网） |
+| 测试 | 无单测框架（UI 靠浏览器实测） | `CI=true pnpm test`（12 套 62 用例）；`pnpm run e2e:{auth,admin,core}` | `mvn test`（`BangumiClientTest` 联网） |
 
 > 环境变量清单分别见 [`../server/README.md`](../server/README.md)、[`../../anime-ai/README.md`](../../anime-ai/README.md) 与 [`DEPLOYMENT.md`](./DEPLOYMENT.md) §6。
 > 提交规范与验证流程见 [`COGNITION_SYNC.md`](./COGNITION_SYNC.md) §8–§9 及 [`../skills/ship-code/SKILL.md`](../skills/ship-code/SKILL.md)（注意 commitlint 禁止 `🔀merge` 且 `subject` 不得以大写词开头）。
@@ -34,14 +34,14 @@
 
 ### 已完成
 
-- **账号与鉴权**：注册/登录、JWT 双 token + 前端静默刷新（轮换 + 复用检测整户吊销）、头像裁剪上传（MinIO Private 桶）、昵称 1–20 码点（含 emoji）、邀请链接登录后自动回跳。
+- **账号与鉴权**：首屏自动游客建号（8 位去混淆短码 `user_id` + `用户_xxxxxx`，支持老 UUID 兼容；`has_password` 派生识别游客、IP 限流）、个人中心改用户名/密码（放宽密码规范、移除注册）、切换账号/退出重分配游客、JWT 双 token + 前端静默刷新（轮换 + 复用检测整户吊销）、头像裁剪上传（MinIO Private 桶）、昵称 1–20 码点（含 emoji）、邀请链接登录后自动回跳。
 - **番剧与追番闭环**：首页/搜索/详情走 Bangumi（生产经 `bgmapi.rainmory.xyz` 反代）、首页骨架屏与「最近播放」、数据源订阅（按用户隔离缓存）、追番（想看/在看/看完，放映室看集自动流转 `wish → watching → done` 且不回退）。
 - **放映室 & 放映大厅**：`/rooms` 公开大厅与首页「正在放映」、多厅、房主强同步、观众锁进度条/移动端横屏、房主离开转让、空房销毁、弹幕（dandanplay 代理）。
 - **点播室（`/vod`）**：私人房间（`anime_id=0` 不进公开列表）、邀请链接、房主选源/成员跟随、房主离开解散、无弹幕；与放映室共用 `ChatPaneBase`。
 - **播放与聊天**：流媒体 Range 代理、BT 磁力边下边播（qBittorrent）、mkv/HEVC 走 HLS 分片按需转码、内嵌字幕 ASS→VTT（双语合并、字号四档 `60/80/100/120%`）；聊天支持微信式内嵌图片与语音气泡（本地磁盘 + TTL 清理）。
 - **AI 助手**：`/ai` 对话与全局悬浮球 `AiFab`（SSE）、5 个工具（Bangumi + Qdrant `hybrid` RAG + TMDB 分集）、推荐卡片「一起看 / +想看」、用户追番口味标签注入、每日配额、fail-open 话题守卫。
 - **管理端与埋点**：统一 `track_event` 事件流（`v-track` + 后端 `ai.chat`）；`/admin` 五大 Tab（数据看板 / 用户管理 / AI 会话审阅 / 埋点明细与 CSV 导出 / 系统状态与配置白名单热改）；`GET /api/health` + `GET /api/admin/system/health` + 巡检脚本 `scripts/ops/health-check.mjs`。
-- **工程门禁**：`schema.sql` 共 **15 张表**可空库幂等建表；后端 9 套 40 个 Jest 单元测试 + 3 套真实 MySQL E2E（`e2e:auth` 24 / `e2e:admin` 59 / `e2e:core` 20）全部接入 CI 门禁。
+- **工程门禁**：`schema.sql` 共 **15 张表**可空库幂等建表；后端 12 套 62 个 Jest 单元测试 + 3 套真实 MySQL E2E（`e2e:auth` 36 / `e2e:admin` 60 / `e2e:core` 20）全部接入 CI 门禁。
 
 ### 待办 / 待触发
 
@@ -69,12 +69,17 @@
 | 11 | P1 | 管理端全量落地（用户管理 / 会话审阅 / 埋点导出 / 系统配置热改） | ✅ 2026-11-28 | `RootGuard` + 审计 + 级联删号 + `system_config` + `admin-e2e` 59/59 |
 | 12 | P1 | AI + 放映室闭环（放映大厅 `/rooms` / AI 卡片一键看与追番 / 进度自动流转） | ✅ 2026-11-28 | 含邀请链接登录后自动回跳、`pnpm build` 修复 |
 | 13 | P1 | 工程基建与可靠性（Jest 9 套单测 / CI MySQL E2E 门禁 / 健康与磁盘监控） | ✅ 2026-11-29 | 补齐 `GET /api/user/:id` JWT 守卫；`/api/health` + 巡检脚本 |
+| 14 | P1 | 首屏自动游客账号 + 去除注册改为修改用户名密码 + 放宽密码规范 | ✅ 2026-12-01 | `POST /api/auth/guest`（8位短码 ID + `用户_xxxxxx` + 内存 IP 限流）；免改表 `has_password`；切换账号与后台游客标签 |
 
 ---
 
 ## 4. 关键修复与踩坑记录（按时间倒序）
 
 > 保留**根因、解决方案与可复用教训**；已被后续迭代取代的中间过程已合并精简。
+
+### 2026-12-01 · 首屏自动游客账号 + 去除注册 + 宽松凭证校验
+- **免改表短 ID 与游客标记**：`User` 实体将 `@PrimaryGeneratedColumn('uuid')` 改为 `@PrimaryColumn({ length: 36 })`，新游客生成 8 位去混淆短码 `user_id` 与 `用户_xxxxxx` 用户名/昵称（碰撞自动重试），空密码落库并经 `@Expose() get has_password()` / 管理后台显式白名单映射 `has_password`，既兼容老用户 36 位 UUID 与已有账号，又避免生产停掉 `synchronize` 时做线上 DDL 迁移。
+- **前端初始化与切号联动坑**：① `AppForm.vue` 仅初始化拷贝 `modelValue`，个人中心「修改信息」改用原生 `<el-form>` 并 watch `userInfo.user_id`；② `AppHeader.vue` 与 `App.vue` 监听 `loginPromptSeq` 时取消 `!isLogin.value` 限制，否则已登录游客点击「切换账号」无法弹窗；③ `useUserAnimeStore` / `Ai.vue` / `AiFab.vue` / `Home.vue` 额外监听 `user_id` 变化，避免切换账号或退出重分配游客时残留上一个人的会话/追番缓存。
 
 ### 2026-12-01 · 详情页 Bangumi `/v0/episodes` 502 + 热门推荐 304 与空状态修复
 - **详情页 502/CORS**：Bangumi 上游 `/v0/episodes` 持续返回 Cloudflare `502 Bad Gateway` 且错误响应不带 `Access-Control-Allow-Origin` 头，本地开发跨域直连 `api.bgm.tv` 时触发 CORS 拦截与双次重试报错；且 `detailDataAction` 使用 `Promise.all` 未隔离剧集失败。后端 `BangumiModule` 新增 `GET /api/bangumi/subjects/:id`（15m 缓存）与 `GET /api/bangumi/subjects/:id/episodes`（30m 缓存，依次兜底 `/subject/:id/ep` → `/p1/subjects/:id/episodes` → `/v0/episodes`，并同步覆盖每日放送话数补全）；前端优先走同源后端接口并保留静态回退，`detailDataAction` 改用 `Promise.allSettled`，`Detail.vue` 增加失败重试兜底卡。

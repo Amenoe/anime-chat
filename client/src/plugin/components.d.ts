@@ -54,7 +54,6 @@ declare module '@vue/runtime-core' {
     LoginDialog: typeof import('./../components/Login/LoginDialog.vue')['default']
     PlayerPane: typeof import('./../components/Room/PlayerPane.vue')['default']
     PlaylistPane: typeof import('./../components/Room/PlaylistPane.vue')['default']
-    RegisterDialog: typeof import('./../components/Login/RegisterDialog.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SourceDrawer: typeof import('./../components/Room/SourceDrawer.vue')['default']

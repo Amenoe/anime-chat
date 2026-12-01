@@ -30,6 +30,10 @@ export class LocalStrategy extends PassportStrategy(Strategy) {
       throw new BadRequestException('不存在此用户');
     }
 
+    if (!user.password) {
+      throw new BadRequestException('该账号尚未设置密码，无法通过密码登录');
+    }
+
     if (!compareSync(password, user.password)) {
       throw new BadRequestException('密码错误');
     }

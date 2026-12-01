@@ -1,5 +1,14 @@
 import request from '@/common/request'
-import type { ILogin, ILoginData, IRegister, IUserInfo } from './types'
+import type { ILogin, ILoginData, IUserInfo } from './types'
+
+/** 游客自动建号：静默创建随机账号并签发双 token */
+export function guestLogin() {
+  return request.post<ILoginData>({
+    url: '/auth/guest',
+    skipAuthRefresh: true,
+    silentError: true,
+  })
+}
 
 export function login(data: ILogin) {
   return request.post<ILoginData>({
@@ -22,13 +31,6 @@ export function logout(refreshToken: string) {
     url: '/auth/logout',
     data: { refreshToken },
     skipAuthRefresh: true,
-  })
-}
-
-export function register(data: IRegister) {
-  return request.post({
-    url: '/user/register',
-    data,
   })
 }
 

@@ -25,6 +25,7 @@ export interface AuthSession {
     role: string;
     status: number;
     create_time: Date;
+    has_password: boolean;
   };
 }
 
@@ -54,6 +55,16 @@ export class AuthService {
     await this.purgeExpiredQuietly();
     const issued = await this.refreshTokenService.issue(fresh, { userAgent });
     return this.buildSession(fresh, issued.token, issued.recordId);
+  }
+
+  /**
+   * 游客建号并签发双 token：前端无登录态进入时静默调用
+   */
+  async createGuestSession(userAgent = ''): Promise<AuthSession> {
+    const user = await this.userService.createGuest();
+    await this.purgeExpiredQuietly();
+    const issued = await this.refreshTokenService.issue(user, { userAgent });
+    return this.buildSession(user, issued.token, issued.recordId);
   }
 
   /**
@@ -156,6 +167,7 @@ export class AuthService {
         role: user.role,
         status: user.status,
         create_time: user.create_time,
+        has_password: Boolean(user.password),
       },
     };
     return session;
