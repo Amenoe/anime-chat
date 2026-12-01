@@ -5,6 +5,7 @@ import localCache from '@/utils/cache'
 declare module 'axios' {
   interface AxiosRequestConfig {
     skipAuthRefresh?: boolean
+    silentError?: boolean
     _authRetried?: boolean
   }
 }
@@ -204,6 +205,9 @@ export default class AxiosUtils {
          * 只对 404 静默：401 仍要走去重与 token 刷新，不能在这里一刀切掉。
          */
         if (status === 404 && error.config?.headers?.['X-Silent']) {
+          return Promise.reject(error)
+        }
+        if (error.config?.silentError) {
           return Promise.reject(error)
         }
         if (status === 500) {

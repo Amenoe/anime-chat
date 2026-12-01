@@ -28,7 +28,7 @@
 
 ---
 
-## 2. 当前进度（截至 2026-11-29）
+## 2. 当前进度（截至 2026-12-01）
 
 > 生产已上线：**`https://www.rainmory.xyz`**（含 `anime.rainmory.xyz`，`http://8.130.120.172` 保留 80 排障；2C2G + Nginx + systemd + GitHub Actions CI/CD + MySQL E2E 门禁），运维与反代配置见 [`DEPLOYMENT.md`](./DEPLOYMENT.md) 与 [`../scripts/deploy/README.md`](../scripts/deploy/README.md)。
 
@@ -75,6 +75,11 @@
 ## 4. 关键修复与踩坑记录（按时间倒序）
 
 > 保留**根因、解决方案与可复用教训**；已被后续迭代取代的中间过程已合并精简。
+
+### 2026-12-01 · 详情页 Bangumi `/v0/episodes` 502 + 无 CORS 报错修复
+- **根因**：① Bangumi 上游 `/v0/episodes` 持续返回 Cloudflare `502 Bad Gateway` 且错误响应不带 `Access-Control-Allow-Origin` 头，本地开发跨域直连 `api.bgm.tv` 时触发 CORS 拦截与双次重试报错；② `home.ts` 的 `detailDataAction` 使用 `Promise.all` 且未隔离剧集失败，导致条目详情 200 时整个详情页仍崩溃空白。
+- **修复**：后端 `BangumiModule` 新增 `GET /api/bangumi/subjects/:id`（15m 缓存）与 `GET /api/bangumi/subjects/:id/episodes`（30m 缓存，依次兜底 `/subject/:id/ep` → `/p1/subjects/:id/episodes` → `/v0/episodes`，同时同步覆盖每日放送的话数补全）；前端 `getSubjectDetail` / `getEpisodes` 优先走同源后端接口并保留静态回退，`detailDataAction` 改为 `Promise.allSettled` 隔离剧集失败，`Detail.vue` 增加失败重试兜底卡。
+- **⚠️ 踩坑**：旧版 `/subject/:id/ep` 对不存在条目会返回 **HTTP 200 + `{"code":404,"error":"Not Found"}`**，必须用 `isLegacyBangumiError` 拦截并转为 404，避免误当作空剧集列表缓存。
 
 ### 2026-11-29 · 工程基建与可靠性（单测 / CI MySQL E2E / 健康监控）
 - **健康与磁盘监控**：新增 `HealthModule`（公开 `GET /api/health` 查进程+MySQL，异常 503；root `GET /api/admin/system/health` 查内存/磁盘 ≥85% 告警/三类媒体目录/AI & qB/在线数）、巡检脚本 `scripts/ops/health-check.mjs` 与 `/admin` 状态面板；`remote-deploy.sh` 判活切换为 `GET /api/health` 严格 200。

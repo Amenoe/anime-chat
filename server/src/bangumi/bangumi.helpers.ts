@@ -295,3 +295,109 @@ export function buildHourlyHotList<T extends { id: number }>(
 
   return picked;
 }
+
+export interface BangumiEpisodeItem {
+  id: number;
+  type: number;
+  name: string;
+  name_cn: string;
+  sort: number;
+  ep: number;
+  airdate: string;
+  duration: string;
+  desc: string;
+  subject_id: number;
+}
+
+/**
+ * 识别 Bangumi 旧版接口（如 /subject/:id/ep）在 HTTP 200 下返回的错误体。
+ */
+export function isLegacyBangumiError(
+  raw: unknown,
+): { code: number; message: string } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as { code?: unknown; error?: unknown };
+  if (typeof rec.code === 'number' && rec.code >= 400) {
+    return {
+      code: rec.code,
+      message: typeof rec.error === 'string' ? rec.error : 'Bangumi 请求失败',
+    };
+  }
+  return null;
+}
+
+/**
+ * 统一归一化三种 Bangumi 剧集接口返回结构：
+ * - /subject/:id/ep -> { eps: [...] }
+ * - /p1/subjects/:id/episodes -> { data: [{ nameCN, subjectID, ... }] }
+ * - /v0/episodes -> { data: [{ name_cn, subject_id, ... }] }
+ */
+export function normalizeBangumiEpisodes(
+  raw: unknown,
+  subjectId: number,
+): BangumiEpisodeItem[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const rec = raw as { eps?: unknown; data?: unknown };
+  const list = Array.isArray(rec.eps)
+    ? rec.eps
+    : Array.isArray(rec.data)
+    ? rec.data
+    : [];
+
+  const result: BangumiEpisodeItem[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const ep = item as Record<string, unknown>;
+    const id = Number(ep.id);
+    if (!Number.isFinite(id)) continue;
+    const sort = Number(ep.sort);
+    const normalizedSort = Number.isFinite(sort) ? sort : 0;
+    const epNum = Number(ep.ep);
+    const normalizedEp = Number.isFinite(epNum) ? epNum : normalizedSort;
+    const epType = Number(ep.type);
+    const rawSubjectId = Number(ep.subject_id ?? ep.subjectID ?? subjectId);
+
+    result.push({
+      id,
+      type: Number.isFinite(epType) ? epType : 0,
+      name: typeof ep.name === 'string' ? ep.name : '',
+      name_cn:
+        typeof ep.name_cn === 'string'
+          ? ep.name_cn
+          : typeof ep.nameCN === 'string'
+          ? ep.nameCN
+          : '',
+      sort: normalizedSort,
+      ep: normalizedEp,
+      airdate: typeof ep.airdate === 'string' ? ep.airdate : '',
+      duration: typeof ep.duration === 'string' ? ep.duration : '',
+      desc: typeof ep.desc === 'string' ? ep.desc : '',
+      subject_id: Number.isFinite(rawSubjectId) ? rawSubjectId : subjectId,
+    });
+  }
+  return result;
+}
+
+export function paginateEpisodes(
+  episodes: BangumiEpisodeItem[],
+  opts: { type?: number; limit?: number; offset?: number } = {},
+): {
+  total: number;
+  limit: number;
+  offset: number;
+  data: BangumiEpisodeItem[];
+} {
+  const filtered =
+    typeof opts.type === 'number'
+      ? episodes.filter((ep) => ep.type === opts.type)
+      : episodes;
+  const total = filtered.length;
+  const limit = Math.min(Math.max(1, Math.floor(opts.limit ?? 100)), 200);
+  const offset = Math.max(0, Math.floor(opts.offset ?? 0));
+  return {
+    total,
+    limit,
+    offset,
+    data: filtered.slice(offset, offset + limit),
+  };
+}

@@ -3,6 +3,9 @@ import {
   computeEpisodeState,
   extractAirTimeMap,
   getShanghaiHourSeed,
+  isLegacyBangumiError,
+  normalizeBangumiEpisodes,
+  paginateEpisodes,
 } from './bangumi.helpers';
 
 describe('bangumi.helpers', () => {
@@ -151,6 +154,134 @@ describe('bangumi.helpers', () => {
       const result = buildHourlyHotList(overlap, 6, '2026-12-01-03');
       expect(result).toHaveLength(6);
       expect(new Set(result.map((x) => x.id)).size).toBe(6);
+    });
+  });
+
+  describe('isLegacyBangumiError', () => {
+    it('detects 404 error payload disguised under HTTP 200', () => {
+      expect(
+        isLegacyBangumiError({
+          request: '/subject/999999999/ep',
+          code: 404,
+          error: 'Not Found',
+        }),
+      ).toEqual({ code: 404, message: 'Not Found' });
+    });
+
+    it('returns null for valid episode payloads', () => {
+      expect(isLegacyBangumiError({ id: 624923, eps: [] })).toBeNull();
+      expect(isLegacyBangumiError(null)).toBeNull();
+    });
+  });
+
+  describe('normalizeBangumiEpisodes', () => {
+    it('normalizes legacy /subject/:id/ep payload and handles eps: null', () => {
+      expect(normalizeBangumiEpisodes({ id: 1, eps: null }, 624923)).toEqual(
+        [],
+      );
+      expect(
+        normalizeBangumiEpisodes(
+          {
+            id: 624923,
+            eps: [
+              {
+                id: 1748657,
+                type: 0,
+                sort: 1,
+                name: '魔女と失恋の惚れ薬',
+                name_cn: '魔女与失恋的迷情药',
+                duration: '00:23:40',
+                airdate: '2026-10-05',
+                desc: '简介',
+              },
+            ],
+          },
+          624923,
+        ),
+      ).toEqual([
+        {
+          id: 1748657,
+          type: 0,
+          name: '魔女と失恋の惚れ薬',
+          name_cn: '魔女与失恋的迷情药',
+          sort: 1,
+          ep: 1,
+          airdate: '2026-10-05',
+          duration: '00:23:40',
+          desc: '简介',
+          subject_id: 624923,
+        },
+      ]);
+    });
+
+    it('normalizes /p1 camelCase fields and /v0 snake_case fields consistently', () => {
+      const fromP1 = normalizeBangumiEpisodes(
+        {
+          data: [
+            {
+              id: 10,
+              subjectID: 624923,
+              sort: 2,
+              type: 0,
+              name: '第二话日文',
+              nameCN: '第二话中文',
+              airdate: '2026-10-12',
+              duration: '00:23:40',
+              desc: '',
+            },
+          ],
+        },
+        624923,
+      );
+      const fromV0 = normalizeBangumiEpisodes(
+        {
+          data: [
+            {
+              id: 10,
+              subject_id: 624923,
+              sort: 2,
+              ep: 2,
+              type: 0,
+              name: '第二话日文',
+              name_cn: '第二话中文',
+              airdate: '2026-10-12',
+              duration: '00:23:40',
+              desc: '',
+            },
+          ],
+        },
+        624923,
+      );
+      expect(fromP1).toEqual(fromV0);
+    });
+  });
+
+  describe('paginateEpisodes', () => {
+    const sample = normalizeBangumiEpisodes(
+      {
+        eps: [
+          { id: 1, type: 0, sort: 1, name: 'ep1' },
+          { id: 2, type: 3, sort: 0, name: 'ed' },
+          { id: 3, type: 0, sort: 2, name: 'ep2' },
+          { id: 4, type: 0, sort: 3, name: 'ep3' },
+        ],
+      },
+      624923,
+    );
+
+    it('filters by type and slices offset/limit', () => {
+      const page = paginateEpisodes(sample, { type: 0, limit: 2, offset: 1 });
+      expect(page.total).toBe(3);
+      expect(page.limit).toBe(2);
+      expect(page.offset).toBe(1);
+      expect(page.data.map((e) => e.id)).toEqual([3, 4]);
+    });
+
+    it('clamps out-of-range limit and offset safely', () => {
+      const page = paginateEpisodes(sample, { limit: 999, offset: -5 });
+      expect(page.limit).toBe(200);
+      expect(page.offset).toBe(0);
+      expect(page.data).toHaveLength(4);
     });
   });
 });

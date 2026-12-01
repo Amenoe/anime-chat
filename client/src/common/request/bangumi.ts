@@ -18,7 +18,10 @@ const BANGUMI_BASE_URL =
 const BANGUMI_TIMEOUT = Number(import.meta.env.VITE_BANGUMI_TIMEOUT || 30000)
 
 /** 重试标记挂在 config 上，保证只重试一次 */
-type RetryableConfig = InternalAxiosRequestConfig & { _bgmRetried?: boolean }
+type RetryableConfig = InternalAxiosRequestConfig & {
+  _bgmRetried?: boolean
+  silentError?: boolean
+}
 
 const bangumiRequest = axios.create({
   baseURL: BANGUMI_BASE_URL,
@@ -49,13 +52,15 @@ bangumiRequest.interceptors.response.use(
       // 重新走一遍请求与拦截器；返回值仍然是 response.data
       return bangumiRequest(config)
     }
-    ElNotification({
-      type: 'error',
-      title: `Bangumi API 请求错误 ${error.response?.status ?? ''}`,
-      message:
-        (error.response?.data as { description?: string } | undefined)?.description ||
-        error.message,
-    })
+    if (!config?.silentError) {
+      ElNotification({
+        type: 'error',
+        title: `Bangumi API 请求错误 ${error.response?.status ?? ''}`,
+        message:
+          (error.response?.data as { description?: string } | undefined)?.description ||
+          error.message,
+      })
+    }
     return Promise.reject(error)
   },
 )

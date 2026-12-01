@@ -151,6 +151,14 @@
         </button>
       </div>
     </template>
+
+    <!-- 加载失败兜底 -->
+    <div v-else-if="detailError" class="detail-empty">
+      <p class="detail-empty__text">番剧信息加载失败，请稍后重试</p>
+      <button class="action-btn action-btn--primary" type="button" @click="reloadDetail">
+        重新加载
+      </button>
+    </div>
   </div>
 </template>
 
@@ -183,8 +191,13 @@ const userAnimeStore = useUserAnimeStore()
 homeStore.detailDataAction(anime_id)
 
 const loading = computed(() => homeStore.detailLoading)
+const detailError = computed(() => homeStore.detailError)
 const detailData = computed(() => homeStore.animeDetail)
 const episodes = computed(() => homeStore.episodes)
+
+function reloadDetail() {
+  homeStore.detailDataAction(anime_id)
+}
 const displayName = computed(() => detailData.value?.name_cn || detailData.value?.name || '')
 
 const status = computed(() => {
@@ -639,6 +652,24 @@ async function onCollectCommand(cmd: string) {
   &__caret {
     margin-left: 6px;
     opacity: 0.8;
+  }
+}
+
+.detail-empty {
+  margin-top: 64px;
+  padding: 36px 24px;
+  border-radius: 12px;
+  background: @card-bg;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+
+  &__text {
+    margin: 0;
+    font-size: 14px;
+    color: var(--font-unactive-color);
   }
 }
 

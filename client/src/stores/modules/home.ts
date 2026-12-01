@@ -53,17 +53,28 @@ export const useHomeStore = defineStore('home', () => {
   }
 
   const detailLoading = ref(false)
+  const detailError = ref(false)
 
   async function detailDataAction(id: number) {
     animeDetail.value = null
     episodes.value = []
     detailLoading.value = true
+    detailError.value = false
     try {
-      const [detail, episodeData] = await Promise.all([getSubjectDetail(id), getEpisodes(id)])
-      animeDetail.value = detail
-      episodes.value = (episodeData.data ?? []).filter((ep) => ep.type === 0)
-      anime_id.value = id
-      localCache.setCache('anime_id', id)
+      const [detailRes, episodeRes] = await Promise.allSettled([
+        getSubjectDetail(id),
+        getEpisodes(id),
+      ])
+      if (detailRes.status === 'fulfilled') {
+        animeDetail.value = detailRes.value
+        anime_id.value = id
+        localCache.setCache('anime_id', id)
+      } else {
+        detailError.value = true
+      }
+      if (episodeRes.status === 'fulfilled') {
+        episodes.value = (episodeRes.value.data ?? []).filter((ep) => ep.type === 0)
+      }
     } finally {
       detailLoading.value = false
     }
@@ -86,6 +97,7 @@ export const useHomeStore = defineStore('home', () => {
     episodes,
     anime_id,
     detailLoading,
+    detailError,
     homeDataAction,
     detailDataAction,
     loadAnimeData,

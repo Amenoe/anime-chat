@@ -1,15 +1,23 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  BadGatewayException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { bangumiConfig } from '../core/config/config';
 import { outboundGet, outboundPost } from '../core/http/outbound';
 import {
+  BangumiEpisodeItem,
   buildHourlyHotList,
   computeEpisodeState,
   EpisodeState,
-  EpisodeSummary,
   extractAirTimeMap,
   formatShanghaiDate,
   getShanghaiHourSeed,
   HotBuckets,
+  isLegacyBangumiError,
+  normalizeBangumiEpisodes,
+  paginateEpisodes,
 } from './bangumi.helpers';
 
 export interface BangumiSubjectItem {
@@ -40,6 +48,9 @@ const BANGUMI_HEADERS = {
 };
 
 const EPISODE_CACHE_TTL_MS = 3 * 60 * 60 * 1000;
+const SUBJECT_CACHE_TTL_MS = 15 * 60 * 1000;
+const SUBJECT_EPISODES_CACHE_TTL_MS = 30 * 60 * 1000;
+const MAX_DETAIL_CACHE_SIZE = 500;
 const CALENDAR_ENRICH_BUDGET_MS = 7000;
 const EPISODE_CONCURRENCY = 8;
 
@@ -64,11 +75,197 @@ export class BangumiService {
     { state: EpisodeState; fetchedAt: number }
   >();
 
+  private subjectCache = new Map<
+    number,
+    { data: BangumiSubjectItem; fetchedAt: number }
+  >();
+  private subjectInFlight = new Map<number, Promise<BangumiSubjectItem>>();
+
+  private subjectEpisodesCache = new Map<
+    number,
+    { data: BangumiEpisodeItem[]; fetchedAt: number }
+  >();
+  private subjectEpisodesInFlight = new Map<
+    number,
+    Promise<BangumiEpisodeItem[]>
+  >();
+
   private hotBucketsCache: {
     buckets: HotBuckets<BangumiSubjectItem>;
     fetchedAt: number;
   } | null = null;
   private hotInFlight: Promise<HotBuckets<BangumiSubjectItem>> | null = null;
+
+  private setBoundedCache<T>(
+    cache: Map<number, { data: T; fetchedAt: number }>,
+    key: number,
+    data: T,
+  ): void {
+    if (cache.has(key)) {
+      cache.delete(key);
+    }
+    cache.set(key, { data, fetchedAt: Date.now() });
+    if (cache.size > MAX_DETAIL_CACHE_SIZE) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) {
+        cache.delete(oldestKey);
+      }
+    }
+  }
+
+  async getSubject(id: number): Promise<BangumiSubjectItem> {
+    const cached = this.subjectCache.get(id);
+    if (cached && Date.now() - cached.fetchedAt < SUBJECT_CACHE_TTL_MS) {
+      return cached.data;
+    }
+    const existing = this.subjectInFlight.get(id);
+    if (existing) return existing;
+
+    const task = (async () => {
+      try {
+        const res = await outboundGet<BangumiSubjectItem>(
+          `${bangumiConfig.baseUrl}/v0/subjects/${id}`,
+          {
+            headers: BANGUMI_HEADERS,
+            timeout: bangumiConfig.timeoutMs,
+            responseType: 'json',
+          },
+        );
+        const subject = res.data;
+        if (!subject || typeof subject !== 'object' || !subject.id) {
+          throw new BadGatewayException('Bangumi 条目数据格式异常');
+        }
+        this.setBoundedCache(this.subjectCache, id, subject);
+        return subject;
+      } catch (err: any) {
+        if (err instanceof BadGatewayException) throw err;
+        if (err?.response?.status === 404) {
+          throw new NotFoundException('未找到该番剧条目');
+        }
+        throw new BadGatewayException('Bangumi 条目信息获取失败，请稍后重试');
+      } finally {
+        this.subjectInFlight.delete(id);
+      }
+    })();
+
+    this.subjectInFlight.set(id, task);
+    return task;
+  }
+
+  async getSubjectEpisodes(
+    subjectId: number,
+    query: { type?: number; limit?: number; offset?: number } = {},
+  ): Promise<{
+    total: number;
+    limit: number;
+    offset: number;
+    data: BangumiEpisodeItem[];
+  }> {
+    const episodes = await this.loadSubjectEpisodes(subjectId);
+    return paginateEpisodes(episodes, query);
+  }
+
+  private async loadSubjectEpisodes(
+    subjectId: number,
+    timeoutOverrideMs?: number,
+  ): Promise<BangumiEpisodeItem[]> {
+    const cached = this.subjectEpisodesCache.get(subjectId);
+    if (
+      cached &&
+      Date.now() - cached.fetchedAt < SUBJECT_EPISODES_CACHE_TTL_MS
+    ) {
+      return cached.data;
+    }
+    const existing = this.subjectEpisodesInFlight.get(subjectId);
+    if (existing) return existing;
+
+    const timeout = timeoutOverrideMs ?? bangumiConfig.timeoutMs;
+    const task = (async () => {
+      try {
+        // 1. 优先旧版 /subject/:id/ep（单次返回全量，兼容当前 /v0/episodes 上游 502）
+        try {
+          const res = await outboundGet<unknown>(
+            `${bangumiConfig.baseUrl}/subject/${subjectId}/ep`,
+            {
+              headers: BANGUMI_HEADERS,
+              timeout,
+              responseType: 'json',
+            },
+          );
+          const legacyErr = isLegacyBangumiError(res.data);
+          if (legacyErr) {
+            if (legacyErr.code === 404) {
+              throw new NotFoundException('未找到该番剧剧集');
+            }
+          } else if (
+            res.data &&
+            typeof res.data === 'object' &&
+            'eps' in res.data
+          ) {
+            const list = normalizeBangumiEpisodes(res.data, subjectId);
+            this.setBoundedCache(this.subjectEpisodesCache, subjectId, list);
+            return list;
+          }
+        } catch (err: any) {
+          if (err instanceof NotFoundException) throw err;
+          if (err?.response?.status === 404) {
+            throw new NotFoundException('未找到该番剧剧集');
+          }
+        }
+
+        // 2. 回退 /p1/subjects/:id/episodes（next.bgm.tv）
+        try {
+          const res = await outboundGet<{ data?: unknown }>(
+            `${bangumiConfig.baseUrl}/p1/subjects/${subjectId}/episodes`,
+            {
+              params: { limit: 100, offset: 0 },
+              headers: BANGUMI_HEADERS,
+              timeout,
+              responseType: 'json',
+            },
+          );
+          if (Array.isArray(res.data?.data)) {
+            const list = normalizeBangumiEpisodes(res.data, subjectId);
+            this.setBoundedCache(this.subjectEpisodesCache, subjectId, list);
+            return list;
+          }
+        } catch (err: any) {
+          if (err?.response?.status === 404) {
+            throw new NotFoundException('未找到该番剧剧集');
+          }
+        }
+
+        // 3. 最终回退官方 /v0/episodes
+        try {
+          const res = await outboundGet<{ data?: unknown }>(
+            `${bangumiConfig.baseUrl}/v0/episodes`,
+            {
+              params: { subject_id: subjectId, limit: 100, offset: 0 },
+              headers: BANGUMI_HEADERS,
+              timeout,
+              responseType: 'json',
+            },
+          );
+          if (Array.isArray(res.data?.data)) {
+            const list = normalizeBangumiEpisodes(res.data, subjectId);
+            this.setBoundedCache(this.subjectEpisodesCache, subjectId, list);
+            return list;
+          }
+        } catch (err: any) {
+          if (err?.response?.status === 404) {
+            throw new NotFoundException('未找到该番剧剧集');
+          }
+        }
+
+        throw new BadGatewayException('Bangumi 剧集信息获取失败，请稍后重试');
+      } finally {
+        this.subjectEpisodesInFlight.delete(subjectId);
+      }
+    })();
+
+    this.subjectEpisodesInFlight.set(subjectId, task);
+    return task;
+  }
 
   async getCalendar(): Promise<BangumiCalendarDay[]> {
     const now = Date.now();
@@ -191,16 +388,10 @@ export class BangumiService {
     subject: BangumiSubjectItem,
   ): Promise<void> {
     try {
-      const res = await outboundGet<{ data?: EpisodeSummary[] }>(
-        `${bangumiConfig.baseUrl}/v0/episodes`,
-        {
-          params: { subject_id: subject.id, type: 0, limit: 100 },
-          headers: BANGUMI_HEADERS,
-          timeout: Math.min(bangumiConfig.timeoutMs, 6000),
-          responseType: 'json',
-        },
+      const episodes = await this.loadSubjectEpisodes(
+        subject.id,
+        Math.min(bangumiConfig.timeoutMs, 6000),
       );
-      const episodes = Array.isArray(res.data?.data) ? res.data.data : [];
       const totalEps =
         subject.eps_count || subject.eps || subject.total_episodes || 0;
       const state = computeEpisodeState(episodes, new Date(), totalEps);

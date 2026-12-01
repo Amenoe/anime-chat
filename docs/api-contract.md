@@ -185,12 +185,14 @@ Body：`{ "status": 0 | 1 }`
 | `POST /api/chat/media` — JWT | `multipart/form-data`，字段名 `file`，≤ 10MB（图片/语音）；落盘到 `server/uploads/chat`（定时按 `CHAT_MEDIA_TTL_DAYS` 清理，默认 7 天），返回 `/api/chat/media/<uuid>.<ext>` |
 | `GET /api/chat/media/:filename` — **公开无需 JWT** | 只读返回聊天图片/语音（`<img>`/`<audio>` 无法携带 JWT），按扩展名设 `Content-Type` 与长期缓存 |
 
-### 3.3 首页 Bangumi 聚合接口（公开无需 JWT）
+### 3.3 Bangumi 聚合接口（公开无需 JWT）
 
 | 接口 | 说明 |
 | --- | --- |
 | `GET /api/bangumi/calendar` | 每日放送聚合（后台缓存 60 分钟，过期先返旧值再异步刷新）：在 Bangumi `/calendar` 基础上补充 `air_time`（北京时间 `HH:MM`，源自 `bangumi-data`）、`latest_episode`、`episode_text`（`第XX话` / `本周停更` / `即将开播` / `全X话`）与 `is_paused` |
 | `GET /api/bangumi/hot?limit=` | 按小时轮换热门推荐（`limit` 范围 `1..40`，默认 `24`）：从当季热门、近三年高分、经典高热三类混合池按 `Asia/Shanghai` 小时种子确定性抽样去重，返回 `{ data, hourSeed }` |
+| `GET /api/bangumi/subjects/:id` | 番剧条目详情（`id` 为正整数；15 分钟有界缓存 + 并发请求合并，上限 500 条；上游不存在返回 404） |
+| `GET /api/bangumi/subjects/:id/episodes?limit=&offset=&type=` | 番剧剧集列表（`limit` `1..200` 默认 `100`，`offset >= 0`，`type` `0..6` 可选；30 分钟有界缓存；依次兜底 `/subject/:id/ep` → `/p1/subjects/:id/episodes` → `/v0/episodes` 并统一为 `snake_case` 返回 `{ total, limit, offset, data }`，上游不存在返回 404） |
 
 ## 4. AI 助手（2026-09-21 新增）
 
