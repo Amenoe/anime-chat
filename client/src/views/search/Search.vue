@@ -6,7 +6,7 @@
           v-model="searchText"
           class="search-input"
           clearable
-          placeholder="请输入搜索的动漫名称，回车搜索"
+          placeholder="输入动漫名称，或直接选择排序/筛选条件搜索"
           @keyup.enter="onSearch"
           @clear="onClear"
         >
@@ -36,6 +36,7 @@
             filterable
             :placeholder="cat.label"
             class="filter-chip"
+            @change="onFilterChange"
           >
             <el-option v-for="tag in cat.options" :key="tag" :label="tag" :value="tag" />
           </el-select>
@@ -101,7 +102,7 @@
         </div>
 
         <div v-else key="idle" class="search-empty">
-          <el-empty description="输入关键词或选择标签开始搜索" />
+          <el-empty description="输入关键词，或直接选择排序/筛选条件开始搜索" />
         </div>
       </transition>
     </div>
@@ -161,51 +162,62 @@ const displayList = computed(() => {
   })
 })
 
+let requestSeq = 0
+
 function buildFilter() {
   const meta_tags = activeTagList.value
   return {
     type: [2],
     nsfw: false as boolean,
     ...(meta_tags.length ? { meta_tags } : {}),
+    ...(sortMode.value === 'rank' ? { rank: ['>=1'] } : {}),
   }
 }
 
-function apiSort(): BangumiSearchSort {
-  if (sortMode.value === 'date') return 'match'
-  return sortMode.value
+function apiSort(keyword: string): BangumiSearchSort {
+  if (sortMode.value === 'rank' || sortMode.value === 'heat') return sortMode.value
+  // 无关键词时 match 无匹配目标，date 亦无官方 sort，统一用热度兜底
+  return keyword ? 'match' : 'heat'
 }
 
-/** 仅当有关键词时才允许发起搜索（标签/排序只作条件，确认搜索后生效） */
+/** 有关键词、选中筛选标签或切换了非默认排序时均允许发起搜索 */
 function canQuery() {
-  return Boolean(searchText.value.trim())
+  return Boolean(searchText.value.trim()) || hasActiveTags.value || sortMode.value !== 'match'
 }
 
 /**
  * 执行搜索（不计数；与 `onSearch` 拆分以避免 `@click="onSearch"` 传入 MouseEvent 覆盖默认布尔参）。
  */
 async function runSearch() {
-  const keyword = searchText.value.trim()
-  if (!keyword) {
+  if (!canQuery()) {
+    requestSeq += 1
+    loading.value = false
     searchList.value = []
     searched.value = false
     return
   }
 
+  const seq = ++requestSeq
+  const keyword = searchText.value.trim()
   loading.value = true
   searched.value = true
   try {
     const res = await searchAnime({
       keyword,
-      sort: apiSort(),
+      sort: apiSort(keyword),
       filter: buildFilter(),
       limit: 24,
       offset: 0,
     })
+    if (seq !== requestSeq) return
     searchList.value = res.data ?? []
   } catch {
+    if (seq !== requestSeq) return
     searchList.value = []
   } finally {
-    loading.value = false
+    if (seq === requestSeq) {
+      loading.value = false
+    }
   }
 }
 
@@ -213,7 +225,7 @@ async function runSearch() {
 async function onSearch() {
   if (canQuery()) {
     track('search.submit', {
-      filtered: Object.values(selectedTags).some(Boolean) || sortMode.value !== 'match',
+      filtered: hasActiveTags.value || sortMode.value !== 'match',
     })
   }
   await runSearch()
@@ -221,23 +233,49 @@ async function onSearch() {
 
 function onClear() {
   searchText.value = ''
+  if (canQuery()) {
+    void runSearch()
+    return
+  }
+  requestSeq += 1
+  loading.value = false
   searchList.value = []
   searched.value = false
 }
 
-/** 已有结果时切换排序才重搜；未搜过不因排序单独请求 */
+/** 切换排序直接触发搜索（或重排已有的发布日期结果）；回到完全默认且无条件时重置回空态 */
 function onSortChange() {
-  if (!searched.value || !canQuery()) return
-  if (sortMode.value === 'date' && searchList.value.length) return
-  // 换排序是**重发**而不是新的搜索意图：若计进 search.submit，
-  // 分母会被灌水、看板的「AI 使用率」凭空偏低。所以走 runSearch 而不是 onSearch。
+  if (!canQuery()) {
+    void runSearch()
+    return
+  }
+  if (sortMode.value === 'date' && searched.value && searchList.value.length) return
+  if (!searched.value) {
+    track('search.submit', { filtered: true })
+  }
+  // 已有结果后换排序属于重发而不新算一次 search.submit，避免看板「AI 使用率」分母注水
   void runSearch()
 }
 
-/** 只清空标签条件，不请求接口 */
+/** 选择/清除筛选项直接触发搜索；清到无任何条件时重置回空态 */
+function onFilterChange() {
+  if (!canQuery()) {
+    void runSearch()
+    return
+  }
+  if (!searched.value) {
+    track('search.submit', { filtered: true })
+  }
+  void runSearch()
+}
+
+/** 清空标签条件：若之前处于搜索态则刷新结果（或无条件时回到初始空态） */
 function resetFilters() {
   for (const key of Object.keys(selectedTags)) {
     selectedTags[key] = ''
+  }
+  if (searched.value) {
+    void runSearch()
   }
 }
 

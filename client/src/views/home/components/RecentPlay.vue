@@ -3,7 +3,7 @@
     <div class="recent-play__header">
       <div class="recent-play__heading">
         <span class="recent-play__title">最近播放</span>
-        <span class="recent-play__tip">继续上次的观看</span>
+        <span class="recent-play__tip">近 30 天观看记录</span>
       </div>
       <button v-if="hasMore" type="button" class="recent-play__toggle" @click="showAll = !showAll">
         {{ showAll ? '收起' : `展开全部 (${list.length})` }}
