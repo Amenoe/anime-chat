@@ -1,6 +1,7 @@
-/** 未设置头像时的默认图 */
-export const DEFAULT_AVATAR =
-  'https://i0.hdslb.com/bfs/face/99c781c93f035e005d1ee89b03f9d1f33ef2b933.jpg'
+import defaultAvatar from '@/assets/images/default-avatar.jpg'
+
+/** 未设置头像时的默认图（薄荷水手服看板娘，本地静态打包零外部依赖） */
+export const DEFAULT_AVATAR = defaultAvatar
 
 /**
  * 展示用头像地址。

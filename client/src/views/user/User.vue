@@ -1,147 +1,530 @@
 <template>
   <div id="user" class="page">
     <template v-if="isLogin">
-      <el-tabs v-model="activeName" class="user-tabs">
-        <el-tab-pane label="基本资料" name="userinfo">
-          <el-alert
-            v-if="!hasPassword"
-            class="guest-alert"
-            type="warning"
-            show-icon
-            :closable="false"
-          >
-            <template #title>
-              当前为随机分配的游客账号，尚未设置密码；清理浏览器缓存后将无法找回，
-              <el-button link type="primary" @click="activeName = 'update'">
-                前往设置用户名和密码
-              </el-button>
-            </template>
-          </el-alert>
-          <div class="avatar-preview">
-            <el-avatar :size="72" :src="currentAvatar" />
-            <span class="avatar-preview__label">当前头像</span>
-          </div>
-          <AppForm :form-item="userInfoItem"></AppForm>
-          <div class="user-actions">
-            <el-button type="primary" plain @click="loginStore.requestLogin()">切换账号</el-button>
-            <el-button type="danger" @click="logoutClick">退出登录</el-button>
-          </div>
-        </el-tab-pane>
-        <el-tab-pane label="修改信息" name="update">
-          <div class="avatar-upload">
-            <el-avatar :size="72" :src="currentAvatar" />
-            <div class="avatar-upload__actions">
+      <div class="user-shell">
+        <!-- ── 1. 暮夜全景影院头图 Hero ───────────────────────────── -->
+        <section class="user-hero" :style="{ '--hero-bg': `url(${userHeroBanner})` }">
+          <div class="user-hero__bg" aria-hidden="true" />
+          <div class="user-hero__scrim" aria-hidden="true" />
+
+          <div class="user-hero__content">
+            <div class="user-hero__identity">
               <el-upload
+                class="hero-avatar-upload"
                 :show-file-list="false"
                 :auto-upload="false"
                 accept="image/jpeg,image/png,image/gif,image/webp,.jpg,.jpeg,.png,.gif,.webp"
                 :disabled="uploading"
                 :on-change="onAvatarChange"
               >
-                <el-button type="primary" :loading="uploading">选择头像</el-button>
-              </el-upload>
-              <p class="avatar-upload__tip">
-                支持 jpg / png / gif / webp（原图≤5MB）；裁剪后将上传为 JPEG 正方形头像
-              </p>
-            </div>
-          </div>
-          <AvatarCropDialog
-            v-model="cropVisible"
-            :image-url="cropImageUrl"
-            @confirm="onCropConfirm"
-            @closed="revokeCropUrl"
-          />
-          <el-alert
-            v-if="!hasPassword"
-            class="guest-alert"
-            type="info"
-            show-icon
-            :closable="false"
-            title="当前账号尚未设置密码；设置用户名与密码后，可在任意设备登录并找回当前追番与对话记录。"
-          />
-          <el-form
-            ref="formRef"
-            :model="formData"
-            :rules="updateRules"
-            label-width="100px"
-            label-position="left"
-            class="update-form"
-          >
-            <el-form-item label="用户名" prop="username">
-              <el-input v-model="formData.username" clearable :placeholder="USERNAME_HINT" />
-            </el-form-item>
-            <el-form-item label="用户昵称" prop="nickname">
-              <el-input v-model="formData.nickname" clearable :placeholder="NICKNAME_HINT" />
-            </el-form-item>
-            <el-form-item :label="hasPassword ? '新密码' : '设置密码'" prop="password">
-              <el-input
-                v-model="formData.password"
-                type="password"
-                show-password
-                clearable
-                :placeholder="passwordPlaceholder"
-              />
-            </el-form-item>
-          </el-form>
-          <el-button type="primary" :loading="updating" @click="updateClick">确认修改</el-button>
-        </el-tab-pane>
-        <el-tab-pane label="我的追番" name="collection">
-          <el-tabs v-model="collectTab" class="collect-tabs" @tab-change="loadCollection">
-            <el-tab-pane label="想看" name="wish" />
-            <el-tab-pane label="在看" name="watching" />
-            <el-tab-pane label="看完" name="done" />
-          </el-tabs>
-          <div v-loading="userAnimeStore.loading" class="collect-grid">
-            <div
-              v-for="item in userAnimeStore.list"
-              :key="item.id"
-              class="collect-card"
-              @click="goDetail(item.bangumi_id)"
-            >
-              <img
-                class="collect-card__cover"
-                :src="bangumiImage(item.cover) || defaultCover"
-                :alt="item.name_cn || item.title || ''"
-                loading="lazy"
-              />
-              <div class="collect-card__body">
-                <div class="collect-card__title">
-                  {{ item.name_cn || item.title || `番剧 #${item.bangumi_id}` }}
+                <div class="hero-avatar-btn" title="点击更换头像">
+                  <el-avatar :size="86" :src="currentAvatar" class="hero-avatar-btn__img" />
+                  <span class="hero-avatar-btn__mask">
+                    <el-icon><Camera /></el-icon>
+                  </span>
+                  <span class="hero-avatar-btn__badge" aria-hidden="true">
+                    <el-icon><Camera /></el-icon>
+                  </span>
                 </div>
-                <div class="collect-card__meta">
-                  <div class="collect-card__status-wrap">
-                    <span class="collect-card__tag">{{ userAnimeStore.labelOf(item.status) }}</span>
-                    <!--
-                      观看进度。只在「看过至少一集」时显示 ——
-                      没开始看就摆一个「第 0 集」纯属噪音。
-                    -->
-                    <span v-if="item.watched_episode > 0" class="collect-card__progress">
-                      {{ progressText(item) }}
-                    </span>
-                  </div>
-                  <div class="collect-card__ops">
-                    <el-button
-                      link
-                      type="primary"
-                      :disabled="watchRoomLoading"
-                      @click.stop="onWatchCollection(item)"
-                    >
-                      {{ item.watched_episode > 0 ? '继续看' : '一起看' }}
-                    </el-button>
-                    <el-button link type="danger" @click.stop="onCancel(item.bangumi_id)">
-                      取消
-                    </el-button>
-                  </div>
+              </el-upload>
+
+              <div class="user-hero__info">
+                <div class="user-hero__title-row">
+                  <h1 class="user-hero__name">{{ userInfo?.nickname || userInfo?.username }}</h1>
+                  <span class="role-pill" :class="{ 'role-pill--root': userInfo?.role === 'root' }">
+                    {{ roleLabel }}
+                  </span>
+                  <button
+                    v-if="!hasPassword"
+                    type="button"
+                    class="guest-pill"
+                    @click="switchTab('update')"
+                  >
+                    游客 · 未设密码
+                  </button>
+                </div>
+
+                <div class="user-hero__meta">
+                  <span>@{{ userInfo?.username }}</span>
+                  <span class="meta-dot">·</span>
+                  <span>ID: {{ userInfo?.user_id }}</span>
+                  <template v-if="joinDateText">
+                    <span class="meta-dot">·</span>
+                    <span>加入于 {{ joinDateText }}</span>
+                  </template>
+                </div>
+
+                <div class="user-hero__stats">
+                  <button type="button" class="stat-chip" @click="jumpCollectionFilter('watching')">
+                    <strong>{{ countByStatus.watching }}</strong>
+                    <span>在看</span>
+                  </button>
+                  <span class="stat-sep">/</span>
+                  <button type="button" class="stat-chip" @click="jumpCollectionFilter('wish')">
+                    <strong>{{ countByStatus.wish }}</strong>
+                    <span>想看</span>
+                  </button>
+                  <span class="stat-sep">/</span>
+                  <button type="button" class="stat-chip" @click="jumpCollectionFilter('done')">
+                    <strong>{{ countByStatus.done }}</strong>
+                    <span>看完</span>
+                  </button>
                 </div>
               </div>
             </div>
-            <el-empty
-              v-if="!userAnimeStore.loading && userAnimeStore.list.length === 0"
-              description="还没有追番记录"
-            />
+
+            <!-- 右下角毛玻璃续播浮卡（严格读本地近 30 天真实播放记录） -->
+            <div v-if="latestPlay" class="hero-resume">
+              <img
+                class="hero-resume__cover"
+                :src="bangumiImage(latestPlay.cover) || defaultCover"
+                :alt="latestPlay.title"
+                @click="goDetail(latestPlay.bangumiId)"
+              />
+              <div class="hero-resume__meta" @click="goDetail(latestPlay.bangumiId)">
+                <span class="hero-resume__kicker">
+                  上次观看 · {{ formatRelativeTime(latestPlay.time) }}
+                </span>
+                <strong class="hero-resume__title">{{ latestPlay.title }}</strong>
+                <span class="hero-resume__ep">
+                  {{ formatHistoryEpisode(latestPlay) }}
+                </span>
+              </div>
+              <button
+                type="button"
+                class="hero-resume__play"
+                :disabled="watchRoomLoading"
+                title="继续放映"
+                aria-label="继续放映"
+                @click="onResumeHistory(latestPlay)"
+              >
+                <el-icon><VideoPlay /></el-icon>
+              </button>
+            </div>
+            <div v-else class="hero-resume hero-resume--empty">
+              <div class="hero-resume__meta">
+                <span class="hero-resume__kicker">近 30 天观影足迹</span>
+                <strong class="hero-resume__title">暂无最近播放记录</strong>
+                <span class="hero-resume__ep">选一部喜欢的番开启一起看吧</span>
+              </div>
+              <el-button size="small" type="primary" round @click="router.push('/home')">
+                逛逛首页
+              </el-button>
+            </div>
           </div>
-        </el-tab-pane>
-        <el-tab-pane label="数据源" name="sources">
+        </section>
+
+        <!-- ── 2. 全宽胶囊工具条 ────────────────────────────────── -->
+        <div class="user-toolbar">
+          <nav class="toolbar-tabs" aria-label="个人中心导航">
+            <button
+              type="button"
+              class="toolbar-tab"
+              :class="{ 'is-active': activeName === 'collection' }"
+              @click="switchTab('collection')"
+            >
+              <el-icon><Star /></el-icon>
+              <span>我的追番</span>
+              <span class="toolbar-tab__badge">{{ allAnimes.length }}</span>
+            </button>
+            <button
+              type="button"
+              class="toolbar-tab"
+              :class="{ 'is-active': activeName === 'recent' }"
+              @click="switchTab('recent')"
+            >
+              <el-icon><Clock /></el-icon>
+              <span>最近播放</span>
+              <span v-if="recentList.length" class="toolbar-tab__badge">{{
+                recentList.length
+              }}</span>
+            </button>
+            <button
+              type="button"
+              class="toolbar-tab"
+              :class="{ 'is-active': activeName === 'update' }"
+              @click="switchTab('update')"
+            >
+              <el-icon><Edit /></el-icon>
+              <span>资料与密码</span>
+            </button>
+            <button
+              type="button"
+              class="toolbar-tab"
+              :class="{ 'is-active': activeName === 'sources' }"
+              @click="switchTab('sources')"
+            >
+              <el-icon><Connection /></el-icon>
+              <span>数据源</span>
+              <span v-if="sources.length" class="toolbar-tab__badge">{{ sources.length }}</span>
+            </button>
+          </nav>
+
+          <div class="toolbar-actions">
+            <el-button type="primary" class="toolbar-btn" :icon="Key" @click="switchTab('update')">
+              {{ hasPassword ? '编辑资料' : '设置用户名与密码' }}
+            </el-button>
+            <el-button class="toolbar-btn" :icon="Switch" @click="loginStore.requestLogin()">
+              切换账号
+            </el-button>
+            <el-button
+              class="toolbar-btn toolbar-btn--danger"
+              :icon="SwitchButton"
+              title="退出当前账号"
+              @click="logoutClick"
+            >
+              退出
+            </el-button>
+          </div>
+        </div>
+
+        <!-- ── 3. 游客安全提醒条（可收起） ──────────────────────── -->
+        <div v-if="!hasPassword && !guestBannerDismissed" class="guest-banner">
+          <div class="guest-banner__body">
+            <el-icon class="guest-banner__icon"><WarningFilled /></el-icon>
+            <span>
+              当前为随机分配的游客账号，尚未设置密码；清理浏览器缓存后将无法找回追番与房间记录。
+            </span>
+          </div>
+          <div class="guest-banner__ops">
+            <button type="button" class="guest-banner__cta" @click="switchTab('update')">
+              去绑定凭证 →
+            </button>
+            <button
+              type="button"
+              class="guest-banner__close"
+              aria-label="关闭提醒"
+              @click="guestBannerDismissed = true"
+            >
+              <el-icon><Close /></el-icon>
+            </button>
+          </div>
+        </div>
+
+        <!-- ── 4. 主内容舞台：四大分区 ─────────────────────────── -->
+        <section v-if="activeName === 'collection'" class="stage-section">
+          <div class="stage-filterbar">
+            <div class="filter-pills">
+              <button
+                v-for="pill in COLLECTION_FILTERS"
+                :key="pill.key"
+                type="button"
+                class="filter-pill"
+                :class="{ 'is-active': collectFilter === pill.key }"
+                @click="collectFilter = pill.key"
+              >
+                {{ pill.label }} ({{ pill.count }})
+              </button>
+            </div>
+
+            <div class="stage-filterbar__right">
+              <el-input
+                v-model="collectKeyword"
+                clearable
+                size="default"
+                class="collect-search"
+                placeholder="快速过滤追番名称..."
+                :prefix-icon="Search"
+              />
+              <el-select v-model="collectSort" size="default" class="collect-sort">
+                <el-option label="最近更新" value="updated" />
+                <el-option label="观看进度" value="progress" />
+              </el-select>
+            </div>
+          </div>
+
+          <div
+            v-if="collectionLoading || filteredAnimes.length > 0"
+            v-loading="collectionLoading"
+            class="showcase-grid"
+          >
+            <article
+              v-for="item in filteredAnimes"
+              :key="item.id"
+              class="anime-card"
+              @click="goDetail(item.bangumi_id)"
+            >
+              <div class="anime-card__poster-wrap">
+                <img
+                  class="anime-card__poster"
+                  :src="bangumiImage(item.cover) || defaultCover"
+                  :alt="item.name_cn || item.title || ''"
+                  loading="lazy"
+                />
+                <span class="anime-card__badge" :class="`is-${item.status}`">
+                  {{ userAnimeStore.labelOf(item.status) }}
+                </span>
+                <button
+                  type="button"
+                  class="anime-card__remove"
+                  title="取消追番"
+                  aria-label="取消追番"
+                  @click.stop="onCancel(item.bangumi_id)"
+                >
+                  <el-icon><Delete /></el-icon>
+                </button>
+                <div class="anime-card__poster-grad" />
+                <span class="anime-card__ep-float">
+                  {{
+                    item.watched_episode > 0
+                      ? progressShortText(item)
+                      : item.total_episodes > 0
+                      ? `共 ${item.total_episodes} 话`
+                      : '尚未开看'
+                  }}
+                </span>
+              </div>
+
+              <div class="anime-card__body">
+                <h3 class="anime-card__title" :title="displayAnimeTitle(item)">
+                  {{ displayAnimeTitle(item) }}
+                </h3>
+                <div class="anime-card__progress-row">
+                  <span class="anime-card__progress-text">{{ progressText(item) }}</span>
+                  <span v-if="progressPercent(item) > 0" class="anime-card__pct">
+                    {{ progressPercent(item) }}%
+                  </span>
+                </div>
+                <div class="anime-card__bar">
+                  <div
+                    class="anime-card__bar-fill"
+                    :style="{ width: `${progressPercent(item)}%` }"
+                  />
+                </div>
+                <div class="anime-card__actions">
+                  <el-button
+                    type="primary"
+                    size="small"
+                    class="anime-card__btn-main"
+                    :disabled="watchRoomLoading"
+                    @click.stop="onWatchCollection(item)"
+                  >
+                    <el-icon><VideoPlay /></el-icon>
+                    <span>{{ item.watched_episode > 0 ? '继续看' : '一起看' }}</span>
+                  </el-button>
+                  <el-button
+                    size="small"
+                    class="anime-card__btn-sub"
+                    @click.stop="goDetail(item.bangumi_id)"
+                  >
+                    详情
+                  </el-button>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <div v-if="!collectionLoading && filteredAnimes.length === 0" class="stage-empty">
+            <img :src="defaultCover" alt="" class="stage-empty__img" />
+            <p class="stage-empty__title">
+              {{ collectKeyword.trim() ? '没有找到匹配的追番' : '这里还没有追番记录' }}
+            </p>
+            <p class="stage-empty__desc">
+              {{
+                collectKeyword.trim()
+                  ? '换个关键词试试，或切回「全部」查看收藏'
+                  : '去首页或搜索页发现喜欢的番剧，点「想看」就会收进这里'
+              }}
+            </p>
+            <el-button
+              v-if="collectKeyword.trim()"
+              type="primary"
+              plain
+              @click="collectKeyword = ''"
+            >
+              清空过滤
+            </el-button>
+            <el-button v-else type="primary" @click="router.push('/search')">去搜索番剧</el-button>
+          </div>
+        </section>
+
+        <section v-else-if="activeName === 'recent'" class="stage-section">
+          <div class="section-head">
+            <div>
+              <h2 class="section-head__title">最近播放</h2>
+              <p class="section-head__sub">自动保留近 30 天本机观影足迹（最多 20 条）</p>
+            </div>
+            <el-button plain size="small" @click="refreshRecent">刷新记录</el-button>
+          </div>
+
+          <div v-if="recentList.length" class="showcase-grid showcase-grid--recent">
+            <article
+              v-for="item in recentList"
+              :key="item.bangumiId"
+              class="anime-card"
+              @click="goDetail(item.bangumiId)"
+            >
+              <div class="anime-card__poster-wrap">
+                <img
+                  class="anime-card__poster"
+                  :src="bangumiImage(item.cover) || defaultCover"
+                  :alt="item.title"
+                  loading="lazy"
+                />
+                <span class="anime-card__badge is-watching">
+                  {{ formatRelativeTime(item.time) }}
+                </span>
+                <div class="anime-card__poster-grad" />
+                <span class="anime-card__ep-float">{{ formatHistoryEpisode(item) }}</span>
+              </div>
+              <div class="anime-card__body">
+                <h3 class="anime-card__title" :title="item.title">{{ item.title }}</h3>
+                <div class="anime-card__progress-row">
+                  <span class="anime-card__progress-text">
+                    {{ formatStamp(item.time).slice(0, 16) }}
+                  </span>
+                </div>
+                <div class="anime-card__actions">
+                  <el-button
+                    type="primary"
+                    size="small"
+                    class="anime-card__btn-main"
+                    :disabled="watchRoomLoading"
+                    @click.stop="onResumeHistory(item)"
+                  >
+                    <el-icon><VideoPlay /></el-icon>
+                    <span>继续放映</span>
+                  </el-button>
+                  <el-button
+                    size="small"
+                    class="anime-card__btn-sub"
+                    @click.stop="goDetail(item.bangumiId)"
+                  >
+                    详情
+                  </el-button>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <div v-else class="stage-empty">
+            <img :src="defaultCover" alt="" class="stage-empty__img" />
+            <p class="stage-empty__title">近 30 天暂无观看记录</p>
+            <p class="stage-empty__desc">在放映室或番剧详情开始观看后，这里会自动记录上次进度</p>
+            <el-button type="primary" @click="router.push('/home')">去首页挑番剧</el-button>
+          </div>
+        </section>
+
+        <section v-else-if="activeName === 'update'" class="stage-section">
+          <div class="profile-bento">
+            <!-- 左栏：头像与凭证编辑 -->
+            <div class="bento-card">
+              <div class="bento-card__head">
+                <h2 class="bento-card__title">修改资料与密码</h2>
+                <span class="bento-card__hint">用户名、昵称与密码均可按需单独修改</span>
+              </div>
+
+              <div class="avatar-upload">
+                <el-avatar :size="72" :src="currentAvatar" />
+                <div class="avatar-upload__actions">
+                  <el-upload
+                    :show-file-list="false"
+                    :auto-upload="false"
+                    accept="image/jpeg,image/png,image/gif,image/webp,.jpg,.jpeg,.png,.gif,.webp"
+                    :disabled="uploading"
+                    :on-change="onAvatarChange"
+                  >
+                    <el-button type="primary" :loading="uploading">选择头像</el-button>
+                  </el-upload>
+                  <p class="avatar-upload__tip">
+                    支持 jpg / png / gif / webp（原图≤5MB）；裁剪后上传为正方形头像
+                  </p>
+                </div>
+              </div>
+
+              <div v-if="!hasPassword" class="guest-form-tip">
+                <el-icon class="guest-form-tip__icon"><Key /></el-icon>
+                <span>设置自定义用户名与密码后，即可在任意设备登录并保留当前追番与对话记录。</span>
+              </div>
+
+              <el-form
+                ref="formRef"
+                :model="formData"
+                :rules="updateRules"
+                label-width="96px"
+                label-position="left"
+                class="update-form"
+              >
+                <el-form-item label="用户名" prop="username">
+                  <el-input v-model="formData.username" clearable :placeholder="USERNAME_HINT" />
+                </el-form-item>
+                <el-form-item label="用户昵称" prop="nickname">
+                  <el-input v-model="formData.nickname" clearable :placeholder="NICKNAME_HINT" />
+                </el-form-item>
+                <el-form-item :label="hasPassword ? '新密码' : '设置密码'" prop="password">
+                  <el-input
+                    v-model="formData.password"
+                    type="password"
+                    show-password
+                    clearable
+                    :placeholder="passwordPlaceholder"
+                  />
+                </el-form-item>
+                <div class="update-form__footer">
+                  <el-button type="primary" :loading="updating" @click="updateClick">
+                    保存修改
+                  </el-button>
+                  <el-button @click="syncUpdateForm">还原</el-button>
+                </div>
+              </el-form>
+            </div>
+
+            <!-- 右栏：账号档案与安全概览 -->
+            <aside class="bento-card bento-card--side">
+              <div class="bento-card__head">
+                <h2 class="bento-card__title">账号档案概览</h2>
+                <span
+                  class="security-tag"
+                  :class="hasPassword ? 'security-tag--ok' : 'security-tag--warn'"
+                >
+                  {{ hasPassword ? '凭证已保护' : '游客临时态' }}
+                </span>
+              </div>
+
+              <dl class="dossier-list">
+                <div class="dossier-list__row">
+                  <dt>用户 ID</dt>
+                  <dd class="mono">{{ userInfo?.user_id }}</dd>
+                </div>
+                <div class="dossier-list__row">
+                  <dt>登录用户名</dt>
+                  <dd>@{{ userInfo?.username }}</dd>
+                </div>
+                <div class="dossier-list__row">
+                  <dt>展示昵称</dt>
+                  <dd>{{ userInfo?.nickname }}</dd>
+                </div>
+                <div class="dossier-list__row">
+                  <dt>密码状态</dt>
+                  <dd>{{ hasPassword ? '已设置密码' : '尚未设置密码' }}</dd>
+                </div>
+                <div class="dossier-list__row">
+                  <dt>创建时间</dt>
+                  <dd>{{ joinDateText || '-' }}</dd>
+                </div>
+                <div class="dossier-list__row">
+                  <dt>当前权限</dt>
+                  <dd>{{ roleLabel }}</dd>
+                </div>
+              </dl>
+
+              <div class="dossier-actions">
+                <el-button class="toolbar-btn" :icon="Switch" @click="loginStore.requestLogin()">
+                  切换已有账号
+                </el-button>
+                <el-button
+                  class="toolbar-btn toolbar-btn--danger"
+                  :icon="SwitchButton"
+                  @click="logoutClick"
+                >
+                  退出当前账号
+                </el-button>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <section v-else-if="activeName === 'sources'" class="stage-section">
           <div class="source-add">
             <el-input
               v-model="sourceUrl"
@@ -282,8 +665,16 @@
               <el-button type="primary" @click="onSaveSiteEdit">保存</el-button>
             </template>
           </el-dialog>
-        </el-tab-pane>
-      </el-tabs>
+        </section>
+
+        <!-- 头像裁剪弹窗放在容器根层：Hero 点头像与修改资料区复用同一份逻辑 -->
+        <AvatarCropDialog
+          v-model="cropVisible"
+          :image-url="cropImageUrl"
+          @confirm="onCropConfirm"
+          @closed="revokeCropUrl"
+        />
+      </div>
     </template>
     <template v-else>
       <AuthGate
@@ -320,23 +711,46 @@ import {
   saveCatalogPrefs,
   type CatalogPrefs,
 } from '@/utils/media-catalog-cache'
-import type { IFormItem } from '@/components/AppForm/type'
 import type { IUserAnime, UserAnimeStatus } from '@/api/types'
 import type { FormInstance, FormRules, UploadFile } from 'element-plus'
-import AppForm from '@/components/AppForm/AppForm.vue'
+import {
+  Camera,
+  Clock,
+  Close,
+  Connection,
+  Delete,
+  Edit,
+  Key,
+  Search,
+  Star,
+  Switch,
+  SwitchButton,
+  VideoPlay,
+  WarningFilled,
+} from '@element-plus/icons-vue'
 import AuthGate from '@/components/AuthGate/AuthGate.vue'
-import { formatUtcString } from '@/utils/date-format'
+import AvatarCropDialog from '@/components/AvatarCrop/AvatarCropDialog.vue'
+import { formatStamp, formatUtcString } from '@/utils/date-format'
 import { PASSWORD_HINT, passwordRule } from '@/utils/password'
 import { NICKNAME_HINT, nicknameRule, normalizeNickname } from '@/utils/nickname'
 import { USERNAME_HINT, normalizeUsername, usernameRule } from '@/utils/username'
+import { getPlayHistory, type PlayHistoryItem } from '@/utils/play-history'
 import { appConfirm } from '@/composables/useConfirm'
 import { resolveAvatarUrl } from '@/utils/avatar'
 import { bangumiImage } from '@/utils/bangumi-image'
 import empty from '@/assets/images/empty.png'
-import AvatarCropDialog from '@/components/AvatarCrop/AvatarCropDialog.vue'
+import userHeroBanner from '@/assets/images/user-hero-banner.jpg'
 
-const activeName = ref('userinfo')
-const collectTab = ref<UserAnimeStatus>('wish')
+type TabKey = 'collection' | 'recent' | 'update' | 'sources'
+type CollectionFilterKey = 'all' | UserAnimeStatus
+
+const TAB_NAMES: TabKey[] = ['collection', 'recent', 'update', 'sources']
+
+const activeName = ref<TabKey>('collection')
+const collectFilter = ref<CollectionFilterKey>('all')
+const collectKeyword = ref('')
+const collectSort = ref<'updated' | 'progress'>('updated')
+const guestBannerDismissed = ref(false)
 const defaultCover = empty
 const MAX_AVATAR_SIZE = 5 * 1024 * 1024
 
@@ -345,102 +759,140 @@ const userAnimeStore = useUserAnimeStore()
 const router = useRouter()
 const route = useRoute()
 
-/** 允许通过 ?tab= 直达的分区（与右上角头像下拉菜单一一对应） */
-const TAB_NAMES = ['userinfo', 'update', 'collection', 'sources']
-
-const sources = ref<MediaSourceItem[]>([])
-const sourceLoading = ref(false)
-const sourceSaving = ref(false)
-const sourceUrl = ref('')
-const sourceName = ref('')
-const catalogRaw = ref<MediaCatalogEntry[]>([])
-const catalogPrefs = ref<CatalogPrefs>(loadCatalogPrefs())
-const catalogLoading = ref(false)
-const editVisible = ref(false)
-const editSaving = ref(false)
-const editId = ref('')
-const editForm = ref({ name: '', url: '', enabled: true })
-const siteEditVisible = ref(false)
-const siteEditKey = ref('')
-const siteEditForm = ref({ name: '' })
-let subDragFrom = -1
-let siteDragFrom = -1
-
-const catalogView = computed(() => applyCatalogPrefs(catalogRaw.value, catalogPrefs.value))
-
-const defaultSourceIcon =
-  'data:image/svg+xml,' +
-  encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect fill="#2f3042" width="40" height="40" rx="8"/><text x="50%" y="54%" fill="#68c6bd" font-size="16" text-anchor="middle" dominant-baseline="middle">源</text></svg>`,
-  )
-
 const isLogin = computed(() => loginStore.token !== '')
 const userInfo = computed(() => loginStore.userInfo)
 const hasPassword = computed(() => loginStore.hasPassword)
 const currentAvatar = computed(() => resolveAvatarUrl(userInfo.value?.avatar))
+const joinDateText = computed(() =>
+  userInfo.value?.create_time ? formatUtcString(userInfo.value.create_time, 'YYYY-MM-DD') : '',
+)
+const roleLabel = computed(() => (userInfo.value?.role === 'root' ? '管理员' : '普通用户'))
+
 const uploading = ref(false)
 const updating = ref(false)
 const cropVisible = ref(false)
 const cropImageUrl = ref('')
+const collectionLoading = ref(false)
+const recentList = ref<PlayHistoryItem[]>(getPlayHistory())
+
+const latestPlay = computed(() => recentList.value[0] || null)
+
+const allAnimes = computed(() => Object.values(userAnimeStore.itemsById))
+
+const countByStatus = computed(() => {
+  const counts = { watching: 0, wish: 0, done: 0 }
+  for (const item of allAnimes.value) {
+    if (item.status === 'watching') counts.watching += 1
+    else if (item.status === 'wish') counts.wish += 1
+    else if (item.status === 'done') counts.done += 1
+  }
+  return counts
+})
+
+const COLLECTION_FILTERS = computed(() => [
+  { key: 'all' as const, label: '全部', count: allAnimes.value.length },
+  { key: 'watching' as const, label: '在看', count: countByStatus.value.watching },
+  { key: 'wish' as const, label: '想看', count: countByStatus.value.wish },
+  { key: 'done' as const, label: '看完', count: countByStatus.value.done },
+])
+
+const filteredAnimes = computed(() => {
+  const kw = collectKeyword.value.trim().toLowerCase()
+  const rows = allAnimes.value.filter((item) => {
+    if (collectFilter.value !== 'all' && item.status !== collectFilter.value) return false
+    if (!kw) return true
+    const text = `${item.name_cn || ''} ${item.title || ''} ${item.bangumi_id}`.toLowerCase()
+    return text.includes(kw)
+  })
+  return rows.sort((a, b) => {
+    if (collectSort.value === 'progress') {
+      const diff = progressPercent(b) - progressPercent(a)
+      if (diff !== 0) return diff
+    }
+    return new Date(b.update_time).getTime() - new Date(a.update_time).getTime()
+  })
+})
 
 const passwordPlaceholder = computed(() =>
   hasPassword.value
-    ? `留空表示不修改密码（${PASSWORD_HINT}）`
-    : `设置密码后可在其他设备登录（${PASSWORD_HINT}）`,
+    ? `留空不修改密码（${PASSWORD_HINT}）`
+    : `设置密码后支持跨设备登录（${PASSWORD_HINT}）`,
 )
 
-/** 释放本地预览 Object URL（幂等，可重复调用） */
 function revokeCropUrl() {
   if (!cropImageUrl.value) return
   URL.revokeObjectURL(cropImageUrl.value)
   cropImageUrl.value = ''
 }
 
-const roleLabel = computed(() => {
-  const role = userInfo.value?.role
-  if (role === 'root') return '管理员'
-  return '普通用户'
-})
+function switchTab(tab: TabKey) {
+  activeName.value = tab
+}
 
-const userInfoItem = computed<IFormItem[]>(() => [
-  {
-    field: userInfo.value?.user_id || '',
-    label: '用户 ID',
-    type: 'text',
-  },
-  {
-    field: userInfo.value?.username || '',
-    label: '用户名',
-    type: 'text',
-  },
-  {
-    field: userInfo.value?.nickname || '',
-    label: '用户昵称',
-    type: 'text',
-  },
-  {
-    field: hasPassword.value ? '已设置密码' : '游客（未设密码）',
-    label: '账号状态',
-    type: 'text',
-  },
-  {
-    field: userInfo.value?.create_time
-      ? formatUtcString(userInfo.value.create_time, 'YYYY-MM-DD')
-      : '',
-    label: '创建时间',
-    type: 'text',
-  },
-  {
-    field: roleLabel.value,
-    label: '我的权限',
-    type: 'text',
-  },
-])
+function jumpCollectionFilter(status: UserAnimeStatus) {
+  collectFilter.value = status
+  activeName.value = 'collection'
+}
+
+function refreshRecent() {
+  recentList.value = getPlayHistory()
+}
+
+function formatRelativeTime(ts: number): string {
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000))
+  if (diffMin < 1) return '刚刚'
+  if (diffMin < 60) return `${diffMin} 分钟前`
+  const diffHour = Math.floor(diffMin / 60)
+  if (diffHour < 24) return `${diffHour} 小时前`
+  const diffDay = Math.floor(diffHour / 24)
+  if (diffDay < 30) return `${diffDay} 天前`
+  return formatStamp(ts).slice(0, 10)
+}
+
+function formatHistoryEpisode(item: PlayHistoryItem): string {
+  if (item.episodeName) return item.episodeName
+  if (item.episodeSort != null) return `第 ${item.episodeSort} 话`
+  return '继续观看'
+}
+
+function displayAnimeTitle(item: IUserAnime): string {
+  return item.name_cn || item.title || `番剧 #${item.bangumi_id}`
+}
+
+function progressShortText(item: IUserAnime): string {
+  if (item.total_episodes > 0) return `${item.watched_episode} / ${item.total_episodes} 话`
+  return `看到第 ${item.watched_episode} 话`
+}
+
+function progressPercent(item: IUserAnime): number {
+  if (item.status === 'done') return 100
+  if (item.watched_episode <= 0) return 0
+  if (item.total_episodes > 0) {
+    return Math.min(100, Math.round((item.watched_episode / item.total_episodes) * 100))
+  }
+  return 35
+}
+
+const formData = ref({
+  username: loginStore.userInfo?.username || '',
+  nickname: loginStore.userInfo?.nickname || '',
+  password: '',
+})
+const formRef = ref<FormInstance>()
 
 const updateRules: FormRules = {
   username: [{ required: true, message: '用户名不能为空', trigger: 'blur' }, usernameRule(false)],
   nickname: [{ required: true, message: '昵称不能为空', trigger: 'blur' }, nicknameRule()],
   password: [passwordRule(true)],
+}
+
+function syncUpdateForm() {
+  formData.value = {
+    username: userInfo.value?.username || '',
+    nickname: userInfo.value?.nickname || '',
+    password: '',
+  }
+  void nextTick(() => formRef.value?.clearValidate())
 }
 
 const logoutClick = async () => {
@@ -456,29 +908,13 @@ const logoutClick = async () => {
   if (!ok) return
 
   updateUserStatus(loginStore.userInfo.user_id, 0).catch(() => undefined)
-  // 先吊销后端 refreshToken，再清本地并自动分配新的随机游客账号
   await loginStore.logoutAction(true)
+  guestBannerDismissed.value = false
   syncUpdateForm()
   ElNotification({
     type: 'success',
     title: '已退出并切换为新游客账号',
   })
-}
-
-const formData = ref({
-  username: loginStore.userInfo?.username || '',
-  nickname: loginStore.userInfo?.nickname || '',
-  password: '',
-})
-const formRef = ref<FormInstance>()
-
-function syncUpdateForm() {
-  formData.value = {
-    username: userInfo.value?.username || '',
-    nickname: userInfo.value?.nickname || '',
-    password: '',
-  }
-  void nextTick(() => formRef.value?.clearValidate())
 }
 
 const updateClick = () => {
@@ -566,7 +1002,6 @@ async function onAvatarChange(uploadFile: UploadFile) {
     return
   }
 
-  // 重新选择时先释放上一次本地预览
   revokeCropUrl()
   cropImageUrl.value = URL.createObjectURL(raw)
   cropVisible.value = true
@@ -581,15 +1016,46 @@ async function onCropConfirm(file: File) {
     /* 拦截器已提示 */
   } finally {
     uploading.value = false
-    // 上传结束（成功/失败）释放预览 URL；取消走 dialog @closed
     revokeCropUrl()
   }
 }
 
-function loadCollection() {
+async function loadAllCollection(force = false) {
   if (!isLogin.value) return
-  userAnimeStore.fetchList(collectTab.value)
+  collectionLoading.value = true
+  try {
+    await userAnimeStore.ensureStatusIndex(force)
+  } finally {
+    collectionLoading.value = false
+  }
 }
+
+// ── 数据源逻辑（完整保留原有能力） ────────────────────────────
+const sources = ref<MediaSourceItem[]>([])
+const sourceLoading = ref(false)
+const sourceSaving = ref(false)
+const sourceUrl = ref('')
+const sourceName = ref('')
+const catalogRaw = ref<MediaCatalogEntry[]>([])
+const catalogPrefs = ref<CatalogPrefs>(loadCatalogPrefs())
+const catalogLoading = ref(false)
+const editVisible = ref(false)
+const editSaving = ref(false)
+const editId = ref('')
+const editForm = ref({ name: '', url: '', enabled: true })
+const siteEditVisible = ref(false)
+const siteEditKey = ref('')
+const siteEditForm = ref({ name: '' })
+let subDragFrom = -1
+let siteDragFrom = -1
+
+const catalogView = computed(() => applyCatalogPrefs(catalogRaw.value, catalogPrefs.value))
+
+const defaultSourceIcon =
+  'data:image/svg+xml,' +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect fill="#2f3042" width="40" height="40" rx="8"/><text x="50%" y="54%" fill="#68c6bd" font-size="16" text-anchor="middle" dominant-baseline="middle">源</text></svg>`,
+  )
 
 async function loadSources() {
   if (!isLogin.value) return
@@ -629,9 +1095,7 @@ function displaySiteName(e: MediaCatalogEntry) {
   return catalogPrefs.value.names[e.key] || e.name
 }
 
-/** force=true 跳过 localStorage 重新拉网 */
 async function loadCatalog(force = false) {
-  // 站点缓存按用户隔离：换账号（尤其新注册）不能读上一个人的列表
   const userId = loginStore.userInfo?.user_id || ''
   catalogLoading.value = true
   try {
@@ -648,7 +1112,6 @@ async function loadCatalog(force = false) {
     const errors = res?.errors || []
     if (entries.length) {
       catalogRaw.value = entries
-      // 部分订阅失败时不写缓存：否则 12 小时内都会缺站点，看起来像「少了几个源」
       if (!errors.length) saveCatalogCache(entries, userId)
     }
     catalogPrefs.value = loadCatalogPrefs()
@@ -699,48 +1162,10 @@ async function onToggleSource(id: string, enabled: boolean) {
   }
 }
 
-function openEditSource(s: MediaSourceItem) {
-  editId.value = s.id
-  editForm.value = {
-    name: s.name,
-    url: s.url,
-    enabled: !!s.enabled,
-  }
-  editVisible.value = true
-}
-
-function resetEdit() {
-  editId.value = ''
-  editForm.value = { name: '', url: '', enabled: true }
-}
-
-async function onSaveEdit() {
-  if (!editId.value) return
-  const name = editForm.value.name.trim()
-  const url = editForm.value.url.trim()
-  if (!url) return
-  editSaving.value = true
-  try {
-    await updateMediaSource(editId.value, {
-      name: name || url,
-      url,
-      enabled: editForm.value.enabled,
-    })
-    editVisible.value = false
-    clearCatalogCache()
-    await loadSources()
-    await loadCatalog(true)
-  } catch {
-    /* 拦截器已提示 */
-  } finally {
-    editSaving.value = false
-  }
-}
-
 async function onRemoveSource(id: string) {
   const ok = await appConfirm({
-    title: '删除订阅',
-    message: '确定删除？',
+    title: '删除数据源',
+    message: '删除后该订阅将不再参与搜源，确定删除吗？',
     confirmText: '删除',
     type: 'danger',
   })
@@ -752,6 +1177,37 @@ async function onRemoveSource(id: string) {
     await loadCatalog(true)
   } catch {
     /* 拦截器已提示 */
+  }
+}
+
+function openEditSource(s: MediaSourceItem) {
+  editId.value = s.id
+  editForm.value = { name: s.name, url: s.url, enabled: !!s.enabled }
+  editVisible.value = true
+}
+
+function resetEdit() {
+  editId.value = ''
+  editForm.value = { name: '', url: '', enabled: true }
+}
+
+async function onSaveEdit() {
+  if (!editId.value) return
+  editSaving.value = true
+  try {
+    await updateMediaSource(editId.value, {
+      name: editForm.value.name.trim(),
+      url: editForm.value.url.trim(),
+      enabled: editForm.value.enabled,
+    })
+    editVisible.value = false
+    clearCatalogCache()
+    await loadSources()
+    await loadCatalog(true)
+  } catch {
+    /* 拦截器已提示 */
+  } finally {
+    editSaving.value = false
   }
 }
 
@@ -769,6 +1225,8 @@ async function onSubDrop(to: number) {
   sources.value = list
   try {
     await reorderMediaSources(list.map((s) => s.id))
+    clearCatalogCache()
+    await loadCatalog(true)
   } catch {
     await loadSources()
   }
@@ -806,7 +1264,6 @@ function onSaveSiteEdit() {
 }
 
 function onRemoveSite(key: string) {
-  // 本地隐藏：标记禁用并从排序去掉（不改远端订阅）
   const order = catalogPrefs.value.order.filter((k) => k !== key)
   const enabled = { ...catalogPrefs.value.enabled, [key]: false }
   catalogPrefs.value = { ...catalogPrefs.value, order, enabled }
@@ -831,44 +1288,35 @@ function onSiteDrop(to: number) {
   persistPrefs()
 }
 
-/** 按分区懒加载数据 */
-function ensureTabData(name: string) {
-  // 未登录时页面根本不渲染 Tab，不能去拉数据（否则白挨一个 401、还会弹「请重新登录」）
+// ── 分区数据加载 & URL 同步 ───────────────────────────────────
+function ensureTabData(name: TabKey) {
   if (!isLogin.value) return
   if (name === 'collection') {
-    loadCollection()
-  }
-  if (name === 'sources') {
-    loadSources().then(() => loadCatalog(false))
-  }
-  if (name === 'update') {
+    void loadAllCollection(false)
+  } else if (name === 'recent') {
+    refreshRecent()
+  } else if (name === 'sources') {
+    void loadSources().then(() => loadCatalog(false))
+  } else if (name === 'update') {
     syncUpdateForm()
   }
 }
 
-// 切换账号或退出重分配游客后，同步更新表单与当前分区数据
-watch(
-  () => loginStore.userInfo?.user_id,
-  (uid, prevUid) => {
-    if (!uid || uid === prevUid) return
-    syncUpdateForm()
-    catalogRaw.value = []
-    sources.value = []
-    ensureTabData(activeName.value)
-  },
-)
+function normalizeTab(raw: string): TabKey | null {
+  if (raw === 'userinfo') return 'collection'
+  if ((TAB_NAMES as string[]).includes(raw)) return raw as TabKey
+  return null
+}
 
-/** 把 ?tab= 同步到当前分区；返回是否真的发生了切换 */
 function applyTabFromQuery(): boolean {
-  const tab = String(route.query.tab || '')
-  if (TAB_NAMES.includes(tab) && tab !== activeName.value) {
+  const tab = normalizeTab(String(route.query.tab || ''))
+  if (tab && tab !== activeName.value) {
     activeName.value = tab
     return true
   }
   return false
 }
 
-// 唯一的数据加载 + URL 回写入口：点 Tab、下拉菜单改 ?tab=，最终都汇聚到这里
 watch(activeName, (name) => {
   ensureTabData(name)
   if (String(route.query.tab || '') !== name) {
@@ -876,31 +1324,44 @@ watch(activeName, (name) => {
   }
 })
 
-/*
- * 外部改 ?tab= 时切换分区。
- * 右上角头像下拉菜单在「已经处于 /user」时只会改 query、不会重建组件，
- * 只靠 onMounted 读一次是收不到的（之前就是漏了这个 watch）。
- */
 watch(() => route.query.tab, applyTabFromQuery)
 
+watch(
+  () => loginStore.userInfo?.user_id,
+  (uid, prevUid) => {
+    if (!uid || uid === prevUid) return
+    guestBannerDismissed.value = false
+    syncUpdateForm()
+    refreshRecent()
+    catalogRaw.value = []
+    sources.value = []
+    void loadAllCollection(true)
+    void loadSources()
+    if (activeName.value === 'sources') {
+      void loadCatalog(false)
+    }
+  },
+)
+
 onMounted(() => {
-  // 有合法的 ?tab= 时由上面的 watch 负责加载；否则按当前分区加载
   if (!applyTabFromQuery()) {
     ensureTabData(activeName.value)
   }
+  if (isLogin.value) {
+    // 预拉追番全量索引与订阅数，让头图统计与工具栏徽章立即可见
+    void loadAllCollection(false)
+    void loadSources()
+  }
 })
 
-/**
- * 进度文案：「看到第 3 话 / 共 12 话」。
- *
- * 用「话」而不是「集」—— 动漫语境里的习惯说法。
- * 总集数未知（0）时只说到第几话：编一个总数出来比不显示更糟。
- * Bangumi 的 sort 可能是 1.5 这种（OVA/特别篇），整数就不拖小数点。
- */
+// ── 追番文案与放映室操作 ─────────────────────────────────────
 function progressText(item: IUserAnime): string {
-  const seen = String(item.watched_episode)
-  const total = String(item.total_episodes)
-  return item.total_episodes > 0 ? `看到第 ${seen} 话 / 共 ${total} 话` : `看到第 ${seen} 话`
+  if (item.watched_episode <= 0) {
+    return item.total_episodes > 0 ? `未看 · 共 ${item.total_episodes} 话` : '尚未开始观看'
+  }
+  return item.total_episodes > 0
+    ? `看到第 ${item.watched_episode} 话 / 共 ${item.total_episodes} 话`
+    : `看到第 ${item.watched_episode} 话`
 }
 
 const { roomLoading: watchRoomLoading, enterOrCreateRoom } = useWatchRoom()
@@ -910,7 +1371,7 @@ function goDetail(id: number) {
 }
 
 async function onWatchCollection(item: IUserAnime) {
-  const title = item.name_cn || item.title || `番剧 #${item.bangumi_id}`
+  const title = displayAnimeTitle(item)
   const res = await enterOrCreateRoom({
     animeId: item.bangumi_id,
     title,
@@ -921,6 +1382,21 @@ async function onWatchCollection(item: IUserAnime) {
     track('user.anime.watch', {
       id: item.bangumi_id,
       status: item.status,
+      mode: res.mode,
+    })
+  }
+}
+
+async function onResumeHistory(item: PlayHistoryItem) {
+  const res = await enterOrCreateRoom({
+    animeId: item.bangumiId,
+    title: item.title,
+    cover: item.cover,
+    episodeSort: item.episodeSort ?? undefined,
+  })
+  if (res) {
+    track('user.history.watch', {
+      id: item.bangumiId,
       mode: res.mode,
     })
   }
@@ -942,54 +1418,902 @@ async function onCancel(bangumiId: number) {
 <style scoped lang="less">
 @import '~styles/page';
 
-:deep(.el-tabs__nav-wrap)::after {
-  position: static !important;
-}
-:deep(.el-tabs__item) {
-  /* 原来写死 #fff：亮色下是白字压白底，只有选中态（主题色）能看清 */
-  color: var(--font-color);
-  font-size: 18px;
-  font-weight: 700;
-}
-:deep(.el-tabs__item:hover) {
-  color: var(--primary-color);
-}
-:deep(.is-active) {
-  color: var(--primary-color);
-}
-:deep(.el-tabs__active-bar) {
-  background-color: var(--primary-color);
-}
-
-.guest-alert {
-  max-width: 520px;
-  margin-bottom: 16px;
-}
-
-.user-actions {
+.user-shell {
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+  flex-direction: column;
+  gap: 18px;
+  padding-top: 2px;
 }
 
-.update-form {
-  width: 80%;
-  max-width: 420px;
+/* ── 1. 暮夜全景影院头图 Hero ─────────────────────────────── */
+.user-hero {
+  position: relative;
+  min-height: 204px;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid rgba(104, 198, 189, 0.2);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+  display: flex;
+  align-items: flex-end;
 
-  :deep(.el-form-item__label) {
+  &__bg {
+    position: absolute;
+    inset: 0;
+    background-image: var(--hero-bg);
+    background-size: cover;
+    background-position: center 35%;
+    filter: saturate(1.06);
+  }
+
+  &__scrim {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      115deg,
+      rgba(19, 18, 31, 0.84) 0%,
+      rgba(26, 25, 42, 0.72) 55%,
+      rgba(20, 21, 34, 0.9) 100%
+    );
+  }
+
+  &__content {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    padding: 44px 26px 22px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+    box-sizing: border-box;
+    color: #fff;
+  }
+
+  &__identity {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    min-width: 0;
+    flex: 1 1 380px;
+  }
+
+  &__info {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  &__title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  &__name {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1.25;
+    color: #fff;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+    word-break: break-word;
+  }
+
+  &__meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.76);
+  }
+
+  &__stats {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    margin-top: 2px;
+  }
+}
+
+.meta-dot {
+  opacity: 0.45;
+}
+
+.role-pill {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #8ee6dd;
+  background: rgba(104, 198, 189, 0.16);
+  border: 1px solid rgba(104, 198, 189, 0.35);
+  white-space: nowrap;
+
+  &--root {
+    color: #ffd37a;
+    background: rgba(230, 162, 60, 0.2);
+    border-color: rgba(230, 162, 60, 0.45);
+  }
+}
+
+.guest-pill {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #ffc2c2;
+  background: rgba(224, 107, 107, 0.22);
+  border: 1px solid rgba(224, 107, 107, 0.45);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.2s, transform 0.2s;
+
+  &:hover {
+    background: rgba(224, 107, 107, 0.36);
+    transform: translateY(-1px);
+  }
+}
+
+.stat-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 13px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.2s, color 0.2s;
+
+  strong {
+    font-size: 15px;
+    font-weight: 700;
+    color: #fff;
+  }
+
+  &:hover {
+    background: rgba(104, 198, 189, 0.24);
+    color: #fff;
+  }
+}
+
+.stat-sep {
+  color: rgba(255, 255, 255, 0.3);
+  font-size: 12px;
+}
+
+.hero-avatar-upload {
+  flex-shrink: 0;
+}
+
+.hero-avatar-btn {
+  position: relative;
+  display: inline-flex;
+  padding: 0;
+  border-radius: 50%;
+  border: 3px solid rgba(104, 198, 189, 0.85);
+  box-shadow: 0 0 22px rgba(104, 198, 189, 0.35);
+  background: #1e1d2b;
+  cursor: pointer;
+  transition: transform 0.2s, box-shadow 0.2s;
+
+  &:hover {
+    transform: scale(1.03);
+    box-shadow: 0 0 28px rgba(104, 198, 189, 0.55);
+
+    .hero-avatar-btn__mask {
+      opacity: 1;
+    }
+  }
+
+  &__img {
+    display: block;
+  }
+
+  &__mask {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: rgba(19, 18, 31, 0.55);
+    color: #fff;
+    font-size: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+
+  &__badge {
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: #68c6bd;
+    color: #1e1d2b;
+    border: 2px solid #222433;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+  }
+}
+
+.hero-resume {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(34, 36, 51, 0.72);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(104, 198, 189, 0.28);
+  max-width: 340px;
+  min-width: 240px;
+  flex-shrink: 0;
+
+  &--empty {
+    justify-content: space-between;
+  }
+
+  &__cover {
+    width: 46px;
+    height: 62px;
+    border-radius: 8px;
+    object-fit: cover;
+    flex-shrink: 0;
+    cursor: pointer;
+    background: #2f3042;
+  }
+
+  &__meta {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    cursor: pointer;
+  }
+
+  &__kicker {
+    font-size: 11px;
+    color: #8ee6dd;
+    white-space: nowrap;
+  }
+
+  &__title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #fff;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__ep {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.72);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__play {
+    flex-shrink: 0;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    border: none;
+    background: #68c6bd;
+    color: #1e1d2b;
+    font-size: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: transform 0.2s, background-color 0.2s;
+
+    &:hover:not(:disabled) {
+      transform: scale(1.06);
+      background: #86d2cb;
+    }
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+  }
+}
+
+/* ── 2. 全宽胶囊工具条 ─────────────────────────────────────── */
+.user-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.toolbar-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.toolbar-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--el-border-color-lighter);
+  background: var(--aside-bg-color);
+  color: var(--font-unactive-color);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.2s ease;
+
+  &:hover {
+    color: var(--primary-color);
+    border-color: var(--el-border-color);
+  }
+
+  &.is-active {
+    background: var(--primary-color);
+    border-color: var(--primary-color);
+    color: var(--on-primary);
+
+    .toolbar-tab__badge {
+      background: rgba(0, 0, 0, 0.16);
+      color: var(--on-primary);
+    }
+  }
+
+  &__badge {
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    background: var(--surface-weak);
     color: var(--font-unactive-color);
   }
 }
 
-.avatar-preview {
+.toolbar-actions {
   display: flex;
   align-items: center;
-  gap: 14px;
-  margin-bottom: 18px;
+  flex-wrap: wrap;
+  gap: 8px;
 
-  &__label {
-    font-size: 14px;
+  :deep(.el-button + .el-button) {
+    margin-left: 0;
+  }
+}
+
+.toolbar-btn {
+  white-space: nowrap;
+  border-radius: 999px;
+
+  &--danger {
+    color: var(--warning-color);
+    border-color: rgba(224, 107, 107, 0.35);
+
+    &:hover {
+      color: var(--warning-color);
+      border-color: var(--warning-color);
+      background: rgba(224, 107, 107, 0.12);
+    }
+  }
+}
+
+/* ── 3. 游客提示横幅 ───────────────────────────────────────── */
+.guest-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: rgba(224, 107, 107, 0.12);
+  border: 1px solid rgba(224, 107, 107, 0.3);
+  color: var(--font-color);
+  font-size: 13px;
+
+  &__body {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  &__icon {
+    color: var(--warning-color);
+    font-size: 16px;
+    flex-shrink: 0;
+  }
+
+  &__ops {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+  }
+
+  &__cta {
+    border: none;
+    background: transparent;
+    color: var(--primary-color);
+    font-weight: 600;
+    font-size: 13px;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+
+  &__close {
+    border: none;
+    background: transparent;
     color: var(--font-unactive-color);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+
+    &:hover {
+      color: var(--font-color);
+    }
+  }
+}
+
+/* ── 4. 主内容舞台：追番海报展厅 ───────────────────────────── */
+.stage-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.stage-filterbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+
+  &__right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+}
+
+.filter-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.filter-pill {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--el-border-color-lighter);
+  background: transparent;
+  color: var(--font-unactive-color);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.2s;
+
+  &:hover {
+    color: var(--primary-color);
+    border-color: var(--el-border-color);
+  }
+
+  &.is-active {
+    background: rgba(104, 198, 189, 0.16);
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+    font-weight: 600;
+  }
+}
+
+.collect-search {
+  width: 210px;
+}
+
+.collect-sort {
+  width: 116px;
+}
+
+.showcase-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 16px;
+  min-height: 160px;
+}
+
+.anime-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--aside-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+
+  &:hover {
+    transform: translateY(-3px);
+    border-color: var(--el-border-color);
+    box-shadow: 0 10px 24px var(--shadow-color);
+
+    .anime-card__remove {
+      opacity: 1;
+    }
+  }
+
+  &__poster-wrap {
+    position: relative;
+    aspect-ratio: 3 / 4;
+    overflow: hidden;
+    background: var(--surface-strong);
+  }
+
+  &__poster {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  &__poster-grad {
+    position: absolute;
+    inset: auto 0 0 0;
+    height: 54px;
+    background: linear-gradient(to top, rgba(19, 18, 31, 0.85), transparent);
+    pointer-events: none;
+  }
+
+  &__badge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #fff;
+    backdrop-filter: blur(6px);
+    background: rgba(34, 36, 51, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+
+    &.is-watching {
+      background: rgba(26, 127, 117, 0.86);
+      border-color: rgba(104, 198, 189, 0.5);
+    }
+
+    &.is-done {
+      background: rgba(74, 92, 138, 0.86);
+    }
+  }
+
+  &__remove {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(19, 18, 31, 0.72);
+    color: rgba(255, 255, 255, 0.85);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.2s, background-color 0.2s, color 0.2s;
+
+    &:hover {
+      background: var(--warning-color);
+      color: #fff;
+    }
+  }
+
+  &__ep-float {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.92);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px 14px;
+  }
+
+  &__title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--font-color);
+    min-height: 40px;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+
+  &__progress-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--font-unactive-color);
+  }
+
+  &__progress-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__pct {
+    color: var(--primary-color);
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+
+  &__bar {
+    height: 4px;
+    border-radius: 999px;
+    background: var(--surface-strong);
+    overflow: hidden;
+  }
+
+  &__bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--primary-color);
+    transition: width 0.25s ease;
+  }
+
+  &__actions {
+    margin-top: auto;
+    padding-top: 4px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  &__btn-main {
+    flex: 1;
+    white-space: nowrap;
+  }
+
+  &__btn-sub {
+    white-space: nowrap;
+  }
+}
+
+.stage-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 42px 20px;
+  border-radius: 16px;
+  background: var(--aside-bg-color);
+  border: 1px dashed var(--el-border-color-light);
+
+  &__img {
+    width: 72px;
+    height: 72px;
+    border-radius: 14px;
+    object-fit: cover;
+    opacity: 0.72;
+    margin-bottom: 4px;
+  }
+
+  &__title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--font-color);
+  }
+
+  &__desc {
+    margin: 0 0 6px;
+    font-size: 13px;
+    color: var(--font-unactive-color);
+  }
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+
+  &__title {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--font-color);
+  }
+
+  &__sub {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: var(--font-unactive-color);
+  }
+}
+
+/* ── 资料与密码双栏 Bento ──────────────────────────────────── */
+.profile-bento {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(260px, 0.9fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.bento-card {
+  padding: 20px 22px;
+  border-radius: 16px;
+  background: var(--aside-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+
+  &__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+
+  &__title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--font-color);
+  }
+
+  &__hint {
+    font-size: 12px;
+    color: var(--font-unactive-color);
+  }
+}
+
+.security-tag {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+
+  &--ok {
+    color: var(--primary-color);
+    background: rgba(104, 198, 189, 0.14);
+  }
+
+  &--warn {
+    color: var(--warning-color);
+    background: rgba(224, 107, 107, 0.14);
+  }
+}
+
+.dossier-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+
+  &__row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--surface-weak);
+    font-size: 13px;
+
+    dt {
+      color: var(--font-unactive-color);
+      flex-shrink: 0;
+    }
+
+    dd {
+      margin: 0;
+      color: var(--font-color);
+      font-weight: 500;
+      text-align: right;
+      word-break: break-all;
+
+      &.mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+    }
+  }
+}
+
+.dossier-actions {
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+
+  :deep(.el-button + .el-button) {
+    margin-left: 0;
+  }
+}
+
+.guest-form-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--font-color);
+  background: rgba(104, 198, 189, 0.1);
+  border: 1px solid rgba(104, 198, 189, 0.26);
+
+  &__icon {
+    color: var(--primary-color);
+    font-size: 15px;
+    margin-top: 2px;
+    flex-shrink: 0;
+  }
+}
+
+.update-form {
+  width: 100%;
+  max-width: 520px;
+
+  :deep(.el-form-item__label) {
+    color: var(--font-unactive-color);
+  }
+
+  &__footer {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 6px;
   }
 }
 
@@ -997,16 +2321,16 @@ async function onCancel(bangumiId: number) {
   display: flex;
   align-items: center;
   gap: 16px;
-  margin-bottom: 20px;
+  margin-bottom: 18px;
   padding: 14px 16px;
-  border-radius: 10px;
-  background: var(--aside-bg-color);
-  border: 1px solid rgba(104, 198, 189, 0.15);
+  border-radius: 12px;
+  background: var(--surface-weak);
+  border: 1px solid var(--el-border-color-lighter);
 
   &__actions {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
   }
 
   &__tip {
@@ -1016,104 +2340,11 @@ async function onCancel(bangumiId: number) {
   }
 }
 
-.collect-tabs {
-  margin-bottom: 12px;
-  :deep(.el-tabs__item) {
-    font-size: 15px;
-  }
-}
-
-.collect-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 14px;
-  min-height: 120px;
-}
-
-.collect-card {
-  display: flex;
-  gap: 12px;
-  padding: 10px;
-  border-radius: 10px;
-  background: var(--aside-bg-color);
-  cursor: pointer;
-  transition: box-shadow 0.2s;
-
-  &:hover {
-    box-shadow: 0 0 12px rgba(104, 198, 189, 0.15);
-  }
-
-  &__cover {
-    width: 64px;
-    height: 90px;
-    object-fit: cover;
-    border-radius: 6px;
-    flex-shrink: 0;
-    /* 封面图未加载完时的底衬，跟随主题 */
-    background: var(--surface-strong);
-  }
-
-  &__body {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-  }
-
-  &__title {
-    font-size: 14px;
-    font-weight: 600;
-    line-height: 1.4;
-    overflow: hidden;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-  }
-
-  &__meta {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-
-  &__status-wrap {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-  }
-
-  &__ops {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    margin-left: auto;
-  }
-
-  &__tag {
-    font-size: 12px;
-    color: var(--primary-color);
-    border: 1px solid rgba(104, 198, 189, 0.4);
-    border-radius: 10px;
-    padding: 2px 8px;
-  }
-
-  // 进度用次要色：它是补充信息，不该和状态标签抢注意力
-  &__progress {
-    margin-left: 8px;
-    font-size: 12px;
-    color: var(--font-unactive-color);
-    white-space: nowrap;
-  }
-}
-
+/* ── 数据源 ───────────────────────────────────────────────── */
 .source-add {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin-bottom: 16px;
   align-items: center;
 
   .el-input {
@@ -1131,7 +2362,7 @@ async function onCancel(bangumiId: number) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 8px 0 10px;
+  margin: 4px 0 6px;
   font-size: 15px;
   font-weight: 600;
   border-left: 4px solid var(--primary-color);
@@ -1150,9 +2381,9 @@ async function onCancel(bangumiId: number) {
   gap: 10px;
   align-items: center;
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--aside-bg-color);
-  border: 1px solid rgba(104, 198, 189, 0.12);
+  border: 1px solid var(--el-border-color-lighter);
   cursor: grab;
 
   &:active {
@@ -1179,7 +2410,6 @@ async function onCancel(bangumiId: number) {
   &__avatar {
     flex-shrink: 0;
     background: var(--bg-color);
-    /* 无图标时 el-avatar 显示名称首字，默认白字在亮色底上看不见 */
     color: var(--font-color);
   }
 
@@ -1230,6 +2460,49 @@ async function onCancel(bangumiId: number) {
 }
 
 .source-catalog {
-  margin-top: 22px;
+  margin-top: 14px;
+}
+
+@media (max-width: 900px) {
+  .profile-bento {
+    grid-template-columns: 1fr;
+  }
+
+  .hero-resume {
+    max-width: 100%;
+    width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .user-hero {
+    min-height: 170px;
+    border-radius: 16px;
+
+    &__content {
+      padding: 24px 16px 16px;
+    }
+
+    &__identity {
+      gap: 14px;
+    }
+
+    &__name {
+      font-size: 20px;
+    }
+  }
+
+  .showcase-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .anime-card__remove {
+    opacity: 1;
+  }
+
+  .collect-search {
+    width: 100%;
+  }
 }
 </style>

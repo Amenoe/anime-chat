@@ -69,7 +69,7 @@ import LoginDialog from '@/components/Login/LoginDialog.vue'
 import { ArrowLeft, Moon, Sunny } from '@element-plus/icons-vue'
 import { useRouteStore } from '@/stores/modules/route'
 import { useLoginStore } from '@/stores/modules/login'
-import { resolveAvatarUrl } from '@/utils/avatar'
+import { DEFAULT_AVATAR, resolveAvatarUrl } from '@/utils/avatar'
 import { useLeaveRoomGuard } from '@/composables/useLeaveRoomGuard'
 import { useTheme } from '@/composables/useTheme'
 
@@ -100,10 +100,9 @@ const mq = window.matchMedia('(max-width: 768px)')
 const isMobile = ref(mq.matches)
 const asideVisible = ref(!mq.matches)
 
-const GUEST_AVATAR = 'https://cube.elemecdn.com/3/7c/3ea6beec64369c2642b92c6726f1epng.png'
 const isLogin = computed(() => loginStore.token !== '')
 const avatarUrl = computed(() => {
-  if (!isLogin.value) return GUEST_AVATAR
+  if (!isLogin.value) return DEFAULT_AVATAR
   return resolveAvatarUrl(loginStore.userInfo?.avatar)
 })
 

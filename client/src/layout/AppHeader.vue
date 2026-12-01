@@ -38,18 +38,16 @@
 import LoginDialog from '@/components/Login/LoginDialog.vue'
 import router from '@/router'
 import { useLoginStore } from '@/stores/modules/login'
-import { resolveAvatarUrl } from '@/utils/avatar'
+import { DEFAULT_AVATAR, resolveAvatarUrl } from '@/utils/avatar'
 import { useLeaveRoomGuard } from '@/composables/useLeaveRoomGuard'
 import { useTheme } from '@/composables/useTheme'
-import { Connection, Edit, Moon, Star, Sunny, Switch, User } from '@element-plus/icons-vue'
+import { Clock, Connection, Edit, Moon, Star, Sunny, Switch } from '@element-plus/icons-vue'
 
-const GUEST_AVATAR = 'https://cube.elemecdn.com/3/7c/3ea6beec64369c2642b92c6726f1epng.png'
-
-/** 与个人中心的 Tab 一一对应；User.vue 通过 ?tab= 接收 */
+/** 与个人中心的分区一一对应；User.vue 通过 ?tab= 接收 */
 const MENU_ITEMS = [
-  { tab: 'userinfo', label: '基本资料', icon: User },
-  { tab: 'update', label: '修改信息', icon: Edit },
   { tab: 'collection', label: '我的追番', icon: Star },
+  { tab: 'recent', label: '最近播放', icon: Clock },
+  { tab: 'update', label: '资料与密码', icon: Edit },
   { tab: 'sources', label: '数据源', icon: Connection },
 ]
 
@@ -60,7 +58,7 @@ const { isDark, toggleTheme } = useTheme()
 const isLogin = computed(() => loginStore.token !== '')
 // 响应式读 userInfo.avatar；空值回落到默认头像
 const avatarUrl = computed(() => {
-  if (!isLogin.value) return GUEST_AVATAR
+  if (!isLogin.value) return DEFAULT_AVATAR
   return resolveAvatarUrl(loginStore.userInfo?.avatar)
 })
 

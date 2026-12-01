@@ -70,12 +70,18 @@
 | 12 | P1 | AI + 放映室闭环（放映大厅 `/rooms` / AI 卡片一键看与追番 / 进度自动流转） | ✅ 2026-11-28 | 含邀请链接登录后自动回跳、`pnpm build` 修复 |
 | 13 | P1 | 工程基建与可靠性（Jest 9 套单测 / CI MySQL E2E 门禁 / 健康与磁盘监控） | ✅ 2026-11-29 | 补齐 `GET /api/user/:id` JWT 守卫；`/api/health` + 巡检脚本 |
 | 14 | P1 | 首屏自动游客账号 + 去除注册改为修改用户名密码 + 放宽密码规范 | ✅ 2026-12-01 | `POST /api/auth/guest`（8位短码 ID + `用户_xxxxxx` + 内存 IP 限流）；免改表 `has_password`；切换账号与后台游客标签 |
+| 15 | P1 | 个人中心暮夜全景展厅改版（方案 C）+ 本地二次元默认头像（头像 A） | ✅ 2026-12-01 | 暮夜星空影院头图 + 毛玻璃上次续播卡 + 4 列海报展厅 + 双栏资料密码；薄荷水手服看板娘静态默认头像替代外部 URL |
 
 ---
 
 ## 4. 关键修复与踩坑记录（按时间倒序）
 
 > 保留**根因、解决方案与可复用教训**；已被后续迭代取代的中间过程已合并精简。
+
+### 2026-12-01 · 个人中心暮夜全景展厅改版（方案 C）与本地二次元默认头像
+- **视觉与资产**：新增本地静态压缩资产 `client/src/assets/images/default-avatar.jpg`（薄荷水手服看板娘，替代 [avatar.ts](file:///Users/rain/MyProject/AI_Teams/anime-chat/client/src/utils/avatar.ts) / `AppHeader.vue` / `App.vue` 的外部默认图 URL）与 `user-hero-banner.jpg`（暮夜星空放映室头图）。
+- **个人中心信息架构（`User.vue`）**：升级为「全景头图 Hero（头像点击裁剪 + 角色/游客标签 + 在看/想看/看完快捷统计 + 毛玻璃近 30 天上次续播浮卡）+ 全宽胶囊工具条 + 四大分区（我的追番 4 列海报展厅含过滤排序 / 最近播放 / 双栏资料与密码 / 数据源订阅）」；保留 `?tab=userinfo` 兼容映射至 `collection`。
+- **真实浏览器两轮验收精修**：第 1 轮在 `http://localhost:8012/dev/user` 实测发现空态网格 `min-height: 160px` 占位留白、`el-alert` 与 `plain` 按钮在暗色模式下发亮白、以及窄屏统计胶囊折行与按钮 `margin-left` 缩进问题；精修后经第 2 轮桌面（1440×900）与移动端（390×844）截图确认全部收敛且零控制台/网络错误。
 
 ### 2026-12-01 · 首屏自动游客账号 + 去除注册 + 宽松凭证校验
 - **免改表短 ID 与游客标记**：`User` 实体将 `@PrimaryGeneratedColumn('uuid')` 改为 `@PrimaryColumn({ length: 36 })`，新游客生成 8 位去混淆短码 `user_id` 与 `用户_xxxxxx` 用户名/昵称（碰撞自动重试），空密码落库并经 `@Expose() get has_password()` / 管理后台显式白名单映射 `has_password`，既兼容老用户 36 位 UUID 与已有账号，又避免生产停掉 `synchronize` 时做线上 DDL 迁移。
