@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import {
   Injectable,
   Logger,
@@ -21,8 +22,8 @@ import { dirname, join } from 'path';
 import { Readable } from 'stream';
 import { transcodeConfig } from '../core/config/config';
 
-/** 支持手动切换的 HLS 转码清晰度档位 */
-export type TranscodeQuality = 'source' | '720p' | '480p';
+/** 支持手动切换的 HLS 清晰度档位（remux = 零转码 fMP4 原画直出） */
+export type TranscodeQuality = 'remux' | 'source' | '720p' | '480p';
 
 export type TranscodeQualityOption = {
   key: TranscodeQuality;
@@ -36,7 +37,8 @@ export type BatchTranscodeOptions = {
   startIndex: number;
   segmentCount: number;
   startSec: number;
-  totalDurationSec: number;
+  /** 可选：不传或 <=0 时一路连续转码至片尾（Jellyfin 式单进程） */
+  totalDurationSec?: number | null;
   segmentSec: number;
   probed: ProbedMedia | null;
   outDir: string;
@@ -59,7 +61,11 @@ export type ProbedMedia = {
   /** 容器格式，如 matroska,webm / mov,mp4 */
   formatName: string;
   videoCodec: string;
+  videoProfile?: string;
+  videoLevel?: number;
+  videoPixFmt?: string;
   audioCodec: string;
+  audioChannels?: number;
   width: number;
   height: number;
   durationSec: number;
@@ -71,6 +77,8 @@ export type ProbedMedia = {
 const REMUX_CONTAINER = /\.(mkv|avi|wmv|mov|flv|rmvb|m2ts|vob|ogm)$/i;
 /** 浏览器能硬解/软解的常见视频编码 */
 const BROWSER_VIDEO_CODEC = /^(h264|vp8|vp9|av1|theora)$/i;
+/** 支持无损拷贝进 fMP4 HLS 直出的视频编码（HEVC + H.264） */
+const DIRECT_REMUX_VIDEO_CODEC = /^(hevc|h265|h264|avc1?)$/i;
 
 /**
  * 播放转封装 / 转码（ffmpeg）。
@@ -123,6 +131,46 @@ export class MediaTranscodeService {
     return !BROWSER_VIDEO_CODEC.test(codec);
   }
 
+  /** 视频编码是否支持无损封装进 fMP4 HLS 直出（HEVC / H.264） */
+  supportsDirectRemux(probed?: ProbedMedia | null): boolean {
+    if (!probed?.videoCodec) return false;
+    return DIRECT_REMUX_VIDEO_CODEC.test(probed.videoCodec);
+  }
+
+  /**
+   * 按媒体文件生成稳定的共享缓存键（跨房间 / 跨会话复用，空间换时间）：
+   * - BT 种子优先用 `bt-<infoHash>-<fileIndex>`；
+   * - 非 BT 本地文件回退路径 + 体积短哈希；
+   * - 兜底使用 sessionId。
+   */
+  buildMediaCacheKey(opts: {
+    sessionId: string;
+    infoHash?: string | null;
+    fileIndex?: number | null;
+    localPath?: string | null;
+    sizeBytes?: number | string | null;
+  }): string {
+    const hash = String(opts.infoHash || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+    if (hash) {
+      const idx =
+        typeof opts.fileIndex === 'number' && opts.fileIndex >= 0
+          ? opts.fileIndex
+          : 0;
+      return `bt-${hash}-${idx}`;
+    }
+    if (opts.localPath) {
+      const digest = createHash('sha1')
+        .update(`${opts.localPath}:${opts.sizeBytes || 0}`)
+        .digest('hex')
+        .slice(0, 20);
+      return `file-${digest}`;
+    }
+    return opts.sessionId;
+  }
+
   /**
    * 读取媒体信息。
    *
@@ -152,6 +200,10 @@ export class MediaTranscodeService {
           index?: number;
           codec_type?: string;
           codec_name?: string;
+          profile?: string;
+          level?: number;
+          pix_fmt?: string;
+          channels?: number;
           width?: number;
           height?: number;
           tags?: { language?: string; title?: string };
@@ -173,7 +225,11 @@ export class MediaTranscodeService {
       return {
         formatName: parsed.format?.format_name || '',
         videoCodec: video?.codec_name || '',
+        videoProfile: video?.profile || '',
+        videoLevel: typeof video?.level === 'number' ? video.level : 0,
+        videoPixFmt: video?.pix_fmt || '',
         audioCodec: audio?.codec_name || '',
+        audioChannels: typeof audio?.channels === 'number' ? audio.channels : 0,
         width: video?.width || 0,
         height: video?.height || 0,
         durationSec: Number(parsed.format?.duration || 0),
@@ -314,6 +370,7 @@ export class MediaTranscodeService {
     const v = String(raw || '')
       .trim()
       .toLowerCase();
+    if (v === 'remux' || v === 'direct') return 'remux';
     if (v === 'source' || v === 'original' || v === '1080p') return 'source';
     if (v === '720p' || v === '720') return '720p';
     if (v === '480p' || v === '480') return '480p';
@@ -361,7 +418,7 @@ export class MediaTranscodeService {
     encoder = this.pickVideoEncoder(),
     cpuCores = Math.max(1, cpus().length || 1),
   ): number {
-    if (quality === 'source') return 0;
+    if (quality === 'remux' || quality === 'source') return 0;
     if (quality === '720p') return 720;
     if (quality === '480p') return 480;
     return this.resolveMaxHeight(encoder, cpuCores);
@@ -443,11 +500,15 @@ export class MediaTranscodeService {
     if (encoder === 'h264_qsv') {
       return ['-c:v', encoder, '-b:v', bitrate, '-pix_fmt', 'yuv420p'];
     }
+    const preset =
+      quality === 'source'
+        ? transcodeConfig.sourcePreset
+        : transcodeConfig.preset;
     return [
       '-c:v',
       'libx264',
       '-preset',
-      transcodeConfig.preset,
+      preset,
       '-crf',
       String(transcodeConfig.crf),
       '-maxrate',
@@ -462,13 +523,107 @@ export class MediaTranscodeService {
   }
 
   /**
-   * 批量转码连续多个 HLS 分片（单次 ffmpeg + `-f hls -hls_flags temp_file`）。
+   * 整集零转码封装为 fMP4 HLS（`init.mp4` + 关键帧对齐 `.m4s` + `index.m3u8`）。
    *
-   * 相比「每 6s 冷启一次 ffmpeg」：
-   * - 省去 N-1 次进程启动、MKV 索引解析与 HEVC 长 GOP 回溯解码（2C2G 上实测提速 ~30%~40%）；
-   * - `-hls_flags temp_file` 让每片完成后原子落盘，通过 `onSegmentReady` 立刻释放等待中的首片 HTTP 请求，
-   *   其余分片在同一进程内顺滑继续写入缓存；
-   * - 支持 `AbortSignal`：高优 seek 请求到来时可中止低优后台预转码，已落盘的分片仍保留复用。
+   * 仅做流拷贝（`-c:v copy`），2C2G 上 24 分钟 1080p HEVC-10bit 实测仅耗时 ~2.7 秒；
+   * 音频为双声道 AAC/MP3 时直拷，其余（FLAC/Opus/5.1 等）极速转为双声道 AAC 保浏览器兼容。
+   * 全部文件先落临时目录，最后原子移动 `index.m3u8` 作为整集完成标记。
+   */
+  async remuxToFmp4Hls(
+    filePath: string,
+    probed: ProbedMedia | null,
+    outDir: string,
+  ): Promise<void> {
+    if (!this.checkAvailable()) {
+      throw new ServiceUnavailableException(
+        '服务器未安装 ffmpeg，无法封装直出流',
+      );
+    }
+    mkdirSync(outDir, { recursive: true });
+    this.touchDir(dirname(outDir));
+
+    const stagingDir = join(
+      outDir,
+      `.remux-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    );
+    mkdirSync(stagingDir, { recursive: true });
+
+    const isHevc = /^(hevc|h265)$/i.test(probed?.videoCodec || '');
+    const copyAudio =
+      /^(aac|mp3)$/i.test(probed?.audioCodec || '') &&
+      (!probed?.audioChannels || probed.audioChannels <= 2);
+
+    const args: string[] = [
+      '-hide_banner',
+      '-y',
+      '-loglevel',
+      'error',
+      '-i',
+      filePath,
+      '-map',
+      '0:v:0',
+      '-map',
+      '0:a:0?',
+      '-c:v',
+      'copy',
+    ];
+    if (isHevc) {
+      args.push('-tag:v', 'hvc1');
+    }
+    if (copyAudio) {
+      args.push('-c:a', 'copy');
+    } else {
+      args.push('-c:a', 'aac', '-b:a', '128k', '-ac', '2');
+    }
+    args.push(
+      '-f',
+      'hls',
+      '-hls_time',
+      String(transcodeConfig.segmentSeconds),
+      '-hls_list_size',
+      '0',
+      '-hls_playlist_type',
+      'vod',
+      '-hls_segment_type',
+      'fmp4',
+      '-hls_fmp4_init_filename',
+      'init.mp4',
+      '-hls_segment_filename',
+      join(stagingDir, '%d.m4s'),
+      join(stagingDir, 'index.m3u8'),
+    );
+
+    try {
+      const t0 = Date.now();
+      await this.runFfmpeg(args);
+      const files = readdirSync(stagingDir);
+      for (const name of files) {
+        if (name === 'index.m3u8') continue;
+        if (!/^(init\.mp4|\d+\.m4s)$/.test(name)) continue;
+        renameSync(join(stagingDir, name), join(outDir, name));
+      }
+      const stagedM3u8 = join(stagingDir, 'index.m3u8');
+      if (!existsSync(stagedM3u8)) {
+        throw new Error('ffmpeg fMP4 封装未产出 index.m3u8');
+      }
+      // index.m3u8 最后落盘，作为「整集直出缓存就绪」的原子标记
+      renameSync(stagedM3u8, join(outDir, 'index.m3u8'));
+      this.touchDir(dirname(outDir));
+      this.logger.log(`fMP4 HLS remux 完成 (${Date.now() - t0}ms): ${outDir}`);
+    } finally {
+      try {
+        rmSync(stagingDir, { recursive: true, force: true });
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  /**
+   * 连续单进程转码 HLS 分片（Jellyfin 风格 `-f hls -hls_flags temp_file`）：
+   * - `totalDurationSec` 省略时一路连续转码至片尾，省去按批启停与 HEVC 长 GOP 重复回溯解码；
+   * - `-hls_flags temp_file` 让每片完成后原子落盘，通过 `onSegmentReady` 立刻释放等待中的 HTTP 请求；
+   * - 支持 `AbortSignal`：切清晰度或大幅拖动时立即中止旧进程，已落盘的分片全部保留复用。
    */
   async transcodeSegmentBatch(opts: BatchTranscodeOptions): Promise<number[]> {
     if (!this.checkAvailable()) {
@@ -510,15 +665,18 @@ export class MediaTranscodeService {
       String(safeStart),
       '-i',
       filePath,
-      '-t',
-      String(totalDurationSec),
+    ];
+    if (typeof totalDurationSec === 'number' && totalDurationSec > 0) {
+      args.push('-t', String(totalDurationSec));
+    }
+    args.push(
       '-map',
       '0:v:0',
       '-map',
       '0:a:0?',
       ...this.buildScaleFilterArgs(probed, encoder, quality),
       ...this.videoEncodeArgs(encoder, quality),
-    ];
+    );
 
     if (encoder === 'libx264') {
       args.push('-sc_threshold', '0', '-x264-params', 'scenecut=0');
@@ -848,14 +1006,19 @@ export class MediaTranscodeService {
     });
   }
 
-  /** 某个会话的分片缓存目录（传 quality 时按清晰度隔离子目录，字幕仍放会话根目录共用） */
-  segmentDir(sessionId: string, quality?: TranscodeQuality): string {
+  /** 某个媒体的分片缓存目录（传 quality 时按清晰度隔离子目录，字幕放媒体根目录共用） */
+  segmentDir(cacheKey: string, quality?: TranscodeQuality): string {
     const root =
       transcodeConfig.hlsCacheDir || join(tmpdir(), 'anime-chat-hls');
-    return quality ? join(root, sessionId, quality) : join(root, sessionId);
+    return quality ? join(root, cacheKey, quality) : join(root, cacheKey);
   }
 
-  /** 刷新会话缓存目录 mtime，避免子目录写入后外层会话目录被 TTL 误清理 */
+  /** 刷新媒体缓存目录 mtime（供缓存命中时续期 LRU，防止正在播放的剧集被淘汰） */
+  touchMediaCache(cacheKey: string): void {
+    this.touchDir(this.segmentDir(cacheKey));
+  }
+
+  /** 刷新会话缓存目录 mtime，避免子目录写入后外层会话目录被 TTL/LRU 误清理 */
   private touchDir(dir: string) {
     try {
       const now = new Date();
@@ -865,23 +1028,83 @@ export class MediaTranscodeService {
     }
   }
 
-  /** 清理过期分片缓存（默认 6 小时没被访问过的会话目录） */
+  /** 递归计算单个媒体缓存目录占用字节数 */
+  private dirSizeBytes(dir: string, depth = 0): number {
+    if (depth > 3) return 0;
+    let total = 0;
+    let entries: string[];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      return 0;
+    }
+    for (const name of entries) {
+      const p = join(dir, name);
+      try {
+        const st = statSync(p);
+        if (st.isDirectory()) total += this.dirSizeBytes(p, depth + 1);
+        else if (st.isFile()) total += st.size;
+      } catch {
+        /* ignore */
+      }
+    }
+    return total;
+  }
+
+  /**
+   * 清理过期与超容量的分片缓存（TTL + LRU 磁盘配额双保险）：
+   * 1. 先按 `hlsCacheTtlHours`（默认 24 小时）清理过期目录；
+   * 2. 若剩余总占用仍超 `hlsCacheMaxMb`（默认 3072 MB = 3 GB），按目录 `mtime` 从旧到新 LRU 淘汰
+   *    （最近 60s 内活跃访问的目录跳过，避免误删当前正在播的番剧）。
+   */
   cleanupSegmentCache(): void {
     const root =
       transcodeConfig.hlsCacheDir || join(tmpdir(), 'anime-chat-hls');
     try {
       if (!existsSync(root)) return;
       const ttl = transcodeConfig.hlsCacheTtlHours * 3600 * 1000;
+      const maxBytes =
+        Math.max(256, transcodeConfig.hlsCacheMaxMb) * 1024 * 1024;
       const now = Date.now();
+      const kept: Array<{ dir: string; mtimeMs: number; size: number }> = [];
+
       for (const name of readdirSync(root)) {
         const dir = join(root, name);
         try {
           const st = statSync(dir);
-          if (st.isDirectory() && now - st.mtimeMs > ttl) {
+          if (!st.isDirectory()) continue;
+          if (now - st.mtimeMs > ttl) {
             rmSync(dir, { recursive: true, force: true });
+            continue;
           }
+          kept.push({
+            dir,
+            mtimeMs: st.mtimeMs,
+            size: this.dirSizeBytes(dir),
+          });
         } catch {
           /* 单个目录失败不影响其它 */
+        }
+      }
+
+      let totalBytes = kept.reduce((sum, item) => sum + item.size, 0);
+      if (totalBytes <= maxBytes) return;
+
+      kept.sort((a, b) => a.mtimeMs - b.mtimeMs);
+      for (const item of kept) {
+        if (totalBytes <= maxBytes) break;
+        // 保护 60 秒内活跃读写的剧集不被淘汰
+        if (now - item.mtimeMs < 60_000) continue;
+        try {
+          rmSync(item.dir, { recursive: true, force: true });
+          totalBytes -= item.size;
+          this.logger.log(
+            `HLS 缓存 LRU 淘汰: ${item.dir} (${(item.size / 1048576).toFixed(
+              1,
+            )} MB)`,
+          );
+        } catch {
+          /* ignore */
         }
       }
     } catch (e) {

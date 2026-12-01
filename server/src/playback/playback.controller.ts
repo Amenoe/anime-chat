@@ -9,6 +9,7 @@ import {
   Query,
   Req,
   Res,
+  ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
@@ -190,34 +191,54 @@ export class PlaybackController {
     res.send(playlist);
   }
 
-  /** 单个 HLS 分片（首次请求触发转码，之后命中缓存） */
-  @Get('sessions/:id/hls/:index')
+  /** 单个 HLS 分片（兼容 H.264 `.ts` 与零转码 fMP4 `init.mp4` / `.m4s`） */
+  @Get('sessions/:id/hls/:file')
   async hlsSegment(
     @Req() req,
     @Param('id') id: string,
-    @Param('index') index: string,
+    @Param('file') file: string,
     @Query('quality') quality: string | undefined,
     @Res() res: Response,
   ) {
-    const n = Number(String(index).replace(/\.ts$/i, ''));
-    const seg = await this.playbackService.getHlsSegment(
-      id,
-      req.user.user_id,
-      n,
-      quality,
-    );
-    res.setHeader('Content-Type', 'video/mp2t');
-    res.setHeader('Content-Length', String(seg.size));
-    res.setHeader('Cache-Control', 'private, max-age=3600');
-    const stream = createReadStream(seg.path);
-    stream.on('error', () => {
-      if (!res.headersSent) res.status(500).end();
-      else res.end();
-    });
-    res.on('close', () => {
-      if (!stream.destroyed) stream.destroy();
-    });
-    stream.pipe(res);
+    try {
+      const clean = String(file || '').trim();
+      let seg: { path: string; size: number; contentType: string };
+      if (/^(init\.mp4|\d+\.m4s)$/i.test(clean)) {
+        seg = await this.playbackService.getHlsAsset(
+          id,
+          req.user.user_id,
+          clean,
+          quality,
+        );
+      } else {
+        const n = Number(clean.replace(/\.ts$/i, ''));
+        const ts = await this.playbackService.getHlsSegment(
+          id,
+          req.user.user_id,
+          n,
+          quality,
+        );
+        seg = { ...ts, contentType: 'video/mp2t' };
+      }
+
+      res.setHeader('Content-Type', seg.contentType);
+      res.setHeader('Content-Length', String(seg.size));
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      const stream = createReadStream(seg.path);
+      stream.on('error', () => {
+        if (!res.headersSent) res.status(500).end();
+        else res.end();
+      });
+      res.on('close', () => {
+        if (!stream.destroyed) stream.destroy();
+      });
+      stream.pipe(res);
+    } catch (e) {
+      if (e instanceof ServiceUnavailableException && !res.headersSent) {
+        res.setHeader('Retry-After', '2');
+      }
+      throw e;
+    }
   }
 
   /**

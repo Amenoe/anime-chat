@@ -78,11 +78,11 @@
 
 > 保留**根因、解决方案与可复用教训**；已被后续迭代取代的中间过程已合并精简。
 
-### 2026-12-02 · 2C2G 多人点播 HLS 后半段卡顿定位与全链路流畅度优化
-- **线上日志根因定位（`ecs.e-c1m1.large` / 会话 `96236479`）**：4 人同看 1080p HEVC-10bit MKV 时，片源已 100% 落盘且带宽充裕（仅 1.5–2.5 Mbps、零 HTTP 报错），卡顿源于 1080p 软解逐片（6s）冷启转码在 2 核共享型实例持续满载约 8 分钟后从 ~4.5s/片退化至 7.5–8.9s/片（峰值 14s，低于 1.0x 实时速度），叠加无后台预转码、双并发 ffmpeg 线程争抢（load 4.84）、每片重复请求 qB + 写库、以及观众端 `Date.now() - server_time` 时钟偏差触发高频硬 seek。
-- **后端转码与调度优化**：`MediaTranscodeService` 新增 `transcodeSegmentBatch`（单次 ffmpeg `-f hls -hls_flags temp_file -output_ts_offset` 连续产出 5 片 = 30s，首片落盘即刻返回、省去逐片冷启与 HEVC 长 GOP 重复解码），支持 `?quality=source|720p|480p` 按清晰度隔离缓存（2 核以下默认推荐 `720p`，不强制锁死，用户可随时切换原画/720p/480p）并按 `floor(cores/2)` 控并发与 `-threads`（实测 720p 30s 切片耗时降至 ~11.9s = 2.4s/片，体积降 ~40%）；`PlaybackService` 接入 `urgent > prefetch` 两级调度、144s（24 片，空闲超时 180s）滑动窗口后台预转码（支持高优 seek/切画质抢占）与 `ready` 会话免 qB/写库快路径；`PlaybackController` 补齐分片流断开销毁。
-- **⚠️ ffmpeg 滤镜逗号转义与 `.part` 残留坑**：`-vf scale=-2:min(720,ih)` 在 ffmpeg filtergraph 中未转义 `,` 会被拆成两个滤镜导致 720p/480p 全部 500，且兜底单分片转码未带 `-y` 及异常清理使首次失败残留的 `0.ts.part` 持续阻断重试；改为 `scale=-2:trunc(min(${maxH}\,ih)/2)*2:flags=fast_bilinear`（逗号转义 + 强制偶数高）、补齐 `-y` 与失败清理 `.part`，并在单测加入真实 ffmpeg 滤镜语法回归校验。
-- **前端缓冲、手动切画质与平滑同步**：`AnimePlayer` 提升 hls.js 前向预加载缓冲至 150s（约 25 片 / 上限 240s & 150MB，已播 30s 自动回收）、开启 `startFragPrefetch` 与 fatal error 就地恢复，新增底部清晰度下拉（`useHlsQuality` 持久化偏好，同会话无缝切画质保留进度且不向房间误广播 `pause/seek`）；新增 `usePlaybackSync` 供 `VodPlayer` / `PlayerPane` 共用，用本地接收时间戳消除跨端时钟偏差，`1.0s~3.5s` 偏差改用 `1.08x/0.92x` 倍速无感追平。
+### 2026-12-02 · 2C2G 多人点播卡顿深度优化：HEVC fMP4 零转码直出 + Jellyfin 式连续单进程转码 + 哈希共享 LRU 缓存
+- **两轮线上根因定位（`ecs.e-c1m1.large`）**：① 初版逐片冷启 1080p HEVC-10bit 软转在 2C 持续满载 ~8 分钟后退化至 7.5–8.9s/片；② 切画质时旧 `source` 后台预转码滞留 `prefetchQueue`，每 5 片抢占单核槽位 25–31s，触发前端 `10.ts` 30s TTFB 超时；本机实测 2C2G 上 60%~70% CPU 耗在 HEVC-10bit 软解码，`ultrafast` 仅提速 ~15%，而 `-c:v copy -tag:v hvc1` 整集 24 分钟 fMP4 HLS 封装仅需 **2.67 秒**（0 CPU）。
+- **零转码直出 + 连续单进程 + 12s 退避**：`MediaTranscodeService` 补齐 `videoProfile / videoLevel / videoPixFmt / audioChannels` 探测与 `remuxToFmp4Hls`；`PlaybackService` 以 Jellyfin 式 `ContinuousJob` 替代 5 片分批与 `prefetchQueue`（单进程一路转至片尾/已缓存边界，切画质或远跳立刻中止无关旧进程，彻底消除 30s 优先级反转；单次 HTTP 最长等待 `12s` 即返回 `503 Retry-After: 2` 且不杀后台进程）；缓存按 `bt-<infoHash>-<fileIndex>` 跨房间共享并增加 TTL（24h）+ LRU（3GB）双保险；2 核下 1080p 软转自动走 `superfast`，720p/480p 维持 `veryfast`。
+- **⚠️ ffmpeg 滤镜逗号转义与 `.part` 残留坑**：`-vf scale=-2:min(720,ih)` 未转义 `,` 会被拆成两个滤镜导致 720p/480p 全部 500，且单分片兜底缺 `-y` 与异常清理会残留 `0.ts.part` 持续阻断重试；改为 `scale=-2:trunc(min(${maxH}\,ih)/2)*2:flags=fast_bilinear`、补 `-y` 与异常删 `.part`，并在单测加入真实 ffmpeg 滤镜回归校验。
+- **前端端侧探测、自动降级、下载等待与轻量缓冲**：`useHlsQuality` 按编码精确调 `MediaSource.isTypeSupported`（区分 H.264 / HEVC 8-bit / 10-bit），支持端默认推荐 `原画直出（零转码）`，`AnimePlayer` 遇解码失败自动无感降级 `720p` 并记录会话标记；前端缓冲回调至轻量 `36s / 60s`（大缓冲交由服务端整集落盘缓存）；`VodPlayer` / `PlayerPane` 默认等 BT 下载完成再直出起播，并提供「不等待，提前边下边播（转码）」按钮；`usePlaybackSync` 负责本地单调时钟 + `1.08x/0.92x` 倍速无感同步。
 
 ### 2026-12-01 · 搜源中文长标题分句降级与抽屉脏缓存修复
 - **中文长标题搜源失配与 `shortCore` 降级**：原 `buildSearchKeyword` 把中文标点清洗成空格后又 `replace(/\s+/g, '')` 拼回无标点整串（如 `你好，我是…` → `你好我是…`），导致带 `，` / `、` 的 MacCMS 站点 `LIKE '%...%'` 0 命中。改为按标点/季标记拆分后取最长中文分句；可达站点 0 命中且分句 ≥ 10 字时再以 `extractShortCoreKeyword`（末尾 5–6 字核心词）降级检索并用完整原标题过滤排序，防止混入无关番剧。

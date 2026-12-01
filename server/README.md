@@ -29,8 +29,8 @@ pnpm run e2e:auth                               # 另有 e2e:admin / e2e:core（
 | `PLAYBACK_PLAYABLE_PROGRESS` / `PLAYBACK_PLAYABLE_MIN_BYTES` / `PLAYBACK_POLL_INTERVAL_MS` | 可选，BT 可播阈值与轮询间隔 |
 | `PLAYBACK_SEARCH_BUDGET_MS` / `PLAYBACK_SEARCH_SOURCE_TIMEOUT_MS` / `PLAYBACK_SEARCH_MAX_WEB` | 可选，搜源总预算、单站超时与并发站点上限 |
 | `FFMPEG_PATH` / `FFPROBE_PATH` | 可选，ffmpeg/ffprobe 路径（用于 mkv/HEVC 转 HLS 分片与内嵌字幕提取） |
-| `PLAYBACK_TRANSCODE` / `PLAYBACK_VIDEO_ENCODER` / `PLAYBACK_TRANSCODE_PRESET` / `PLAYBACK_TRANSCODE_CRF` / `PLAYBACK_TRANSCODE_MAX_BITRATE` / `PLAYBACK_TRANSCODE_MAX_HEIGHT` / `PLAYBACK_TRANSCODE_CONCURRENCY` | 可选，转码开关、编码器（`auto`/`libx264`）、preset/CRF、码率上限、限高（2 核以下软解自动 720p，`0` 强制原画）与并发上限（2 核默认 `1`） |
-| `PLAYBACK_HLS_SEGMENT` / `PLAYBACK_HLS_BATCH_SEGMENTS` / `PLAYBACK_HLS_PREFETCH_SEGMENTS` / `PLAYBACK_HLS_CACHE_DIR` / `PLAYBACK_HLS_CACHE_TTL_HOURS` | 可选，HLS 分片时长（默认 `6`s）、单批切片数（默认 `5`）、前瞻预转码窗口（默认 `24` 片 = 144s）、缓存目录与保留小时数（默认 `6`） |
+| `PLAYBACK_TRANSCODE` / `PLAYBACK_VIDEO_ENCODER` / `PLAYBACK_TRANSCODE_PRESET` / `PLAYBACK_TRANSCODE_SOURCE_PRESET` / `PLAYBACK_TRANSCODE_CRF` / `PLAYBACK_TRANSCODE_MAX_BITRATE` / `PLAYBACK_TRANSCODE_MAX_HEIGHT` / `PLAYBACK_TRANSCODE_CONCURRENCY` | 可选，转码开关、编码器（`auto`/`libx264`）、preset（720p/480p 默认 `veryfast`，2 核下 1080p 软转默认 `superfast`）、CRF、码率上限、限高与并发上限（2 核默认 `1`） |
+| `PLAYBACK_HLS_SEGMENT` / `PLAYBACK_HLS_SEGMENT_WAIT_MS` / `PLAYBACK_HLS_CACHE_DIR` / `PLAYBACK_HLS_CACHE_TTL_HOURS` / `PLAYBACK_HLS_CACHE_MAX_MB` | 可选，HLS 分片时长（默认 `6`s）、单次分片最长等待（默认 `12000`ms 超时 503 退避）、缓存目录、保留小时数（默认 `24`）与 LRU 磁盘上限（默认 `3072` MB） |
 | `OUTBOUND_PROXY` | 可选，出站代理（搜源默认在浏览器端完成，通常无需配置） |
 | `CHAT_MEDIA_TTL_DAYS` | 可选，聊天本地图片/语音保留天数（默认 `7`，每 6 小时清理） |
 | `AI_ENABLED` | 可选，AI 开关（默认 `true`，也可在管理后台白名单热改） |

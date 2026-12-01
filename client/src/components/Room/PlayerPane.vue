@@ -19,7 +19,18 @@
       @seek="onSeek"
       @error="onPlayerError"
       @quality-change="onQualityChange"
+      @remux-failed="onRemuxFailed"
     />
+    <div v-else-if="isWaitingDownload" class="player-pane__placeholder player-pane__downloading">
+      <p class="player-pane__dl-title">{{ session?.fileName || '正在获取种子信息…' }}</p>
+      <el-progress class="player-pane__dl-bar" :percentage="progressPercent" :stroke-width="8" />
+      <p class="player-pane__dl-meta">
+        {{ statusLabel }} · {{ progressText }} · 下载完成后自动启用原画直出起播
+      </p>
+      <el-button v-if="canForceEarlyPlay" size="small" plain @click="onForceEarlyPlay">
+        不等待，提前边下边播（转码）
+      </el-button>
+    </div>
     <div v-else class="player-pane__placeholder">{{ placeholderText }}</div>
 
     <div class="player-pane__info">
@@ -344,7 +355,27 @@ function formatBytes(n: number) {
   return `${v.toFixed(i ? 1 : 0)} ${units[i]}`
 }
 
-const { qualityOptions, defaultQuality, activeQuality, setQuality } = useHlsQuality(session)
+const { qualityOptions, defaultQuality, activeQuality, setQuality, markRemuxFailed } =
+  useHlsQuality(session)
+/** 用户手动选择「不等待，提前边下边播（转码）」标记（切换会话自动重置） */
+const forceStreamWhileDownloading = ref(false)
+
+const isWaitingDownload = computed(() => {
+  const s = session.value
+  return !!s && !isStreamSession.value && s.status !== 'ready' && s.status !== 'failed'
+})
+
+const canForceEarlyPlay = computed(() => {
+  const s = session.value
+  if (!s || !isWaitingDownload.value || !s.fileName) return false
+  return s.status === 'playable' || progressPercent.value >= 3
+})
+
+function canMountPlayer(s: PlaybackSessionView) {
+  if (!s.fileName || s.status === 'failed') return false
+  if (s.playMode !== 'progressive') return true
+  return s.status === 'ready' || forceStreamWhileDownloading.value
+}
 
 /** mkv/HEVC 走 HLS 分片（真实时长 + 可拖动 + 手动清晰度）；其它走原生 Range 流 */
 function urlFor(s: PlaybackSessionView) {
@@ -355,7 +386,22 @@ function urlFor(s: PlaybackSessionView) {
 
 function onQualityChange(q: string) {
   setQuality(q)
-  if (session.value?.remuxRequired && session.value.fileName && session.value.status !== 'failed') {
+  if (session.value?.remuxRequired && canMountPlayer(session.value)) {
+    playUrl.value = urlFor(session.value)
+  }
+}
+
+function onRemuxFailed() {
+  markRemuxFailed()
+  if (session.value?.remuxRequired && canMountPlayer(session.value)) {
+    playUrl.value = urlFor(session.value)
+  }
+}
+
+function onForceEarlyPlay() {
+  forceStreamWhileDownloading.value = true
+  if (session.value && canMountPlayer(session.value)) {
+    waitingMeta.value = false
     playUrl.value = urlFor(session.value)
   }
 }
@@ -374,10 +420,11 @@ async function refreshSession(): Promise<string | null> {
     const s = await getPlaybackSession(id)
     if (activeSessionId.value && activeSessionId.value !== id) return null
     session.value = s
-    if (s.fileName && s.status !== 'failed') {
+    if (canMountPlayer(s)) {
       waitingMeta.value = false
-      const url = urlFor(s)
-      if (playUrl.value !== url) playUrl.value = url
+      if (!playUrl.value) playUrl.value = urlFor(s)
+    } else if (s.fileName) {
+      waitingMeta.value = false
     }
     if (s.status === 'failed' || s.status === 'ready') stopPoll()
     return s.status
@@ -404,6 +451,7 @@ watch(
     pollSessionId = id || ''
     session.value = null
     playUrl.value = null
+    forceStreamWhileDownloading.value = false
     waitingMeta.value = !!id
     if (!id) return
     const status = await refreshSession()
@@ -631,12 +679,43 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: center;
     justify-content: center;
+    text-align: center;
+    padding: 0 24px;
+    box-sizing: border-box;
     aspect-ratio: 16 / 9;
     min-height: 220px;
     border-radius: 10px;
     background: #000;
     color: var(--font-unactive-color);
     font-size: 13px;
+  }
+
+  &__downloading {
+    flex-direction: column;
+    gap: 12px;
+    background: var(--aside-bg-color);
+    border: 1px dashed rgba(104, 198, 189, 0.3);
+  }
+
+  &__dl-title {
+    margin: 0;
+    max-width: 90%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--font-color);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  &__dl-bar {
+    width: min(380px, 86%);
+  }
+
+  &__dl-meta {
+    margin: 0;
+    font-size: 12px;
+    color: var(--font-unactive-color);
   }
 
   &__tag {

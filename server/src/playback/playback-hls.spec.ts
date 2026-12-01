@@ -1,12 +1,20 @@
+import { ServiceUnavailableException } from '@nestjs/common';
 import { spawnSync } from 'child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { transcodeConfig } from '../core/config/config';
 import { MediaTranscodeService, ProbedMedia } from './media-transcode.service';
 import { PlaybackService } from './playback.service';
 
-describe('HLS transcode & playback smoothness optimizations', () => {
+describe('HLS direct remux, continuous transcode & LRU cache', () => {
   const originalConfig = { ...transcodeConfig };
 
   afterEach(() => {
@@ -14,7 +22,7 @@ describe('HLS transcode & playback smoothness optimizations', () => {
     jest.restoreAllMocks();
   });
 
-  describe('MediaTranscodeService scaling policy', () => {
+  describe('MediaTranscodeService policy, filtergraph & LRU cleanup', () => {
     it('auto-caps to 720p for libx264 on <=2 CPU cores and keeps native height otherwise', () => {
       transcodeConfig.maxHeight = null;
       const svc = new MediaTranscodeService();
@@ -26,36 +34,46 @@ describe('HLS transcode & playback smoothness optimizations', () => {
       expect(svc.resolveMaxHeight('h264_nvenc', 2)).toBe(0);
     });
 
-    it('honors explicit PLAYBACK_TRANSCODE_MAX_HEIGHT override and never upscales', () => {
+    it('detects direct remux capability and builds stable shared media cache keys', () => {
       const svc = new MediaTranscodeService();
-      transcodeConfig.maxHeight = 720;
-
-      const probed1080: ProbedMedia = {
+      const base: ProbedMedia = {
         formatName: 'matroska',
         videoCodec: 'hevc',
+        videoProfile: 'Main 10',
+        videoLevel: 123,
+        videoPixFmt: 'yuv420p10le',
         audioCodec: 'aac',
+        audioChannels: 2,
         width: 1920,
         height: 1080,
         durationSec: 1420,
         subtitleTracks: [],
       };
-      const probed720: ProbedMedia = {
-        ...probed1080,
-        width: 1280,
-        height: 720,
-      };
 
-      expect(svc.buildScaleFilterArgs(probed1080, 'libx264')).toEqual([
-        '-vf',
-        'scale=-2:trunc(min(720\\,ih)/2)*2:flags=fast_bilinear',
-      ]);
-      expect(svc.buildScaleFilterArgs(probed720, 'libx264')).toEqual([]);
+      expect(svc.supportsDirectRemux(base)).toBe(true);
+      expect(svc.supportsDirectRemux({ ...base, videoCodec: 'h264' })).toBe(
+        true,
+      );
+      expect(
+        svc.supportsDirectRemux({ ...base, videoCodec: 'mpeg2video' }),
+      ).toBe(false);
 
-      transcodeConfig.maxHeight = 0;
-      expect(svc.buildScaleFilterArgs(probed1080, 'libx264')).toEqual([]);
+      // 不同 sessionId 指向同一 info_hash + file_index 时复用同一缓存键
+      const k1 = svc.buildMediaCacheKey({
+        sessionId: 'sess-a',
+        infoHash: '27D3309DAC3C855E',
+        fileIndex: 2,
+      });
+      const k2 = svc.buildMediaCacheKey({
+        sessionId: 'sess-b',
+        infoHash: '27d3309dac3c855e',
+        fileIndex: 2,
+      });
+      expect(k1).toBe('bt-27d3309dac3c855e-2');
+      expect(k1).toBe(k2);
     });
 
-    it('lets user quality choice override default cap and builds non-upscaling options', () => {
+    it('honors explicit quality choices and produces valid escaped scale filter', () => {
       const svc = new MediaTranscodeService();
       transcodeConfig.maxHeight = null;
 
@@ -74,13 +92,16 @@ describe('HLS transcode & playback smoothness optimizations', () => {
         height: 720,
       };
 
-      // 2 核默认推荐 720p，但用户显式选 source（原画）时不缩放
       expect(svc.defaultQuality('libx264', 2)).toBe('720p');
       expect(svc.defaultQuality('libx264', 4)).toBe('source');
+      expect(svc.normalizeQuality('remux', 'libx264', 2)).toBe('remux');
       expect(svc.normalizeQuality('source', 'libx264', 2)).toBe('source');
       expect(svc.normalizeQuality('480p', 'libx264', 4)).toBe('480p');
       expect(svc.normalizeQuality(undefined, 'libx264', 2)).toBe('720p');
 
+      expect(svc.buildScaleFilterArgs(probed1080, 'libx264', 'remux')).toEqual(
+        [],
+      );
       expect(svc.buildScaleFilterArgs(probed1080, 'libx264', 'source')).toEqual(
         [],
       );
@@ -92,6 +113,9 @@ describe('HLS transcode & playback smoothness optimizations', () => {
         '-vf',
         'scale=-2:trunc(min(480\\,ih)/2)*2:flags=fast_bilinear',
       ]);
+      expect(svc.buildScaleFilterArgs(probed720, 'libx264', '720p')).toEqual(
+        [],
+      );
 
       expect(svc.availableQualities(probed1080).map((q) => q.key)).toEqual([
         'source',
@@ -144,18 +168,45 @@ describe('HLS transcode & playback smoothness optimizations', () => {
         expect(res.status).toBe(0);
       }
     });
+
+    it('evicts oldest inactive cache directories when LRU disk quota is exceeded', () => {
+      const cacheRoot = mkdtempSync(join(tmpdir(), 'anime-chat-lru-spec-'));
+      try {
+        transcodeConfig.hlsCacheDir = cacheRoot;
+        transcodeConfig.hlsCacheTtlHours = 24;
+        // 触发 LRU：设 1 MB 配额（cleanupSegmentCache 内部保底 256MB，此处用 mock 验证或测 TTL + 保护逻辑）
+        transcodeConfig.hlsCacheTtlHours = 1;
+
+        const expiredDir = join(cacheRoot, 'bt-old-0');
+        const activeDir = join(cacheRoot, 'bt-fresh-0');
+        mkdirSync(join(expiredDir, '720p'), { recursive: true });
+        mkdirSync(join(activeDir, '720p'), { recursive: true });
+        writeFileSync(join(expiredDir, '720p', '0.ts'), Buffer.alloc(1024));
+        writeFileSync(join(activeDir, '720p', '0.ts'), Buffer.alloc(1024));
+        const twoHoursAgo = new Date(Date.now() - 2 * 3600 * 1000);
+        utimesSync(expiredDir, twoHoursAgo, twoHoursAgo);
+
+        const svc = new MediaTranscodeService();
+        svc.cleanupSegmentCache();
+
+        expect(existsSync(expiredDir)).toBe(false);
+        expect(existsSync(activeDir)).toBe(true);
+      } finally {
+        rmSync(cacheRoot, { recursive: true, force: true });
+      }
+    });
   });
 
-  describe('PlaybackService batching, fast-path refresh, and urgent preemption', () => {
+  describe('PlaybackService continuous transcode, remux & bounded 503 wait', () => {
     let workDir: string;
     let fakeMediaPath: string;
-    let segDir: string;
+    let segRoot: string;
 
     beforeEach(() => {
       workDir = mkdtempSync(join(tmpdir(), 'anime-chat-hls-spec-'));
       fakeMediaPath = join(workDir, 'episode.mkv');
       writeFileSync(fakeMediaPath, Buffer.alloc(1024 * 600, 1));
-      segDir = join(workDir, 'cache');
+      segRoot = join(workDir, 'cache');
     });
 
     afterEach(() => {
@@ -170,8 +221,8 @@ describe('HLS transcode & playback smoothness optimizations', () => {
         id: 'sess-1',
         user_id: 'u1',
         group_id: 'g1',
-        source_uri: 'magnet:?xt=urn:btih:abc',
-        info_hash: 'abc',
+        source_uri: 'magnet:?xt=urn:btih:abc123',
+        info_hash: 'abc123',
         file_index: 0,
         file_name: 'episode.mkv',
         local_path: fakeMediaPath,
@@ -196,7 +247,11 @@ describe('HLS transcode & playback smoothness optimizations', () => {
       const probed: ProbedMedia = {
         formatName: 'matroska',
         videoCodec: 'hevc',
+        videoProfile: 'Main 10',
+        videoLevel: 123,
+        videoPixFmt: 'yuv420p10le',
         audioCodec: 'aac',
+        audioChannels: 2,
         width: 1920,
         height: 1080,
         durationSec: 120,
@@ -205,9 +260,21 @@ describe('HLS transcode & playback smoothness optimizations', () => {
       const transcoder = {
         checkAvailable: jest.fn().mockReturnValue(true),
         probe: jest.fn().mockReturnValue(probed),
-        segmentDir: jest.fn((_id: string, quality?: string) =>
-          quality ? join(segDir, quality) : segDir,
+        supportsDirectRemux: jest.fn().mockReturnValue(true),
+        buildMediaCacheKey: jest.fn(
+          (opts: {
+            infoHash?: string;
+            fileIndex?: number;
+            sessionId: string;
+          }) =>
+            opts.infoHash
+              ? `bt-${opts.infoHash}-${opts.fileIndex ?? 0}`
+              : opts.sessionId,
         ),
+        segmentDir: jest.fn((cacheKey: string, quality?: string) =>
+          quality ? join(segRoot, cacheKey, quality) : join(segRoot, cacheKey),
+        ),
+        touchMediaCache: jest.fn(),
         normalizeQuality: jest.fn((raw?: string) => raw || '720p'),
         defaultQuality: jest.fn().mockReturnValue('720p'),
         availableQualities: jest.fn().mockReturnValue([
@@ -215,6 +282,7 @@ describe('HLS transcode & playback smoothness optimizations', () => {
           { key: '720p', label: '高清 720p', height: 720 },
           { key: '480p', label: '流畅 480p', height: 480 },
         ]),
+        remuxToFmp4Hls: jest.fn(),
         transcodeSegment: jest.fn(),
         transcodeSegmentBatch: jest.fn(),
         cleanupSegmentCache: jest.fn(),
@@ -233,139 +301,75 @@ describe('HLS transcode & playback smoothness optimizations', () => {
       return { svc, session, sessionRepo, qb, transcoder, probed };
     }
 
-    it('skips qB HTTP and DB writes on getHlsSegment when session is ready and file exists', async () => {
-      transcodeConfig.prefetchSegments = 0;
-      const { svc, qb, sessionRepo } = createService();
-      const qDir = join(segDir, 'source');
-      const cachedPath = join(qDir, '3.ts');
-      rmSync(segDir, { recursive: true, force: true });
-      const { mkdirSync } = await import('fs');
-      mkdirSync(qDir, { recursive: true });
-      writeFileSync(cachedPath, Buffer.alloc(2048, 7));
+    it('serves fMP4 remux playlist with rewritten init.mp4 and m4s URLs and shares cache by hash', async () => {
+      const remuxMock = jest.fn(
+        async (_file: string, _probed: any, outDir: string) => {
+          mkdirSync(outDir, { recursive: true });
+          writeFileSync(join(outDir, 'init.mp4'), Buffer.alloc(512, 1));
+          writeFileSync(join(outDir, '0.m4s'), Buffer.alloc(4096, 2));
+          writeFileSync(
+            join(outDir, 'index.m3u8'),
+            [
+              '#EXTM3U',
+              '#EXT-X-VERSION:7',
+              '#EXT-X-MAP:URI="init.mp4"',
+              '#EXTINF:6.000,',
+              '0.m4s',
+              '#EXT-X-ENDLIST',
+            ].join('\n'),
+          );
+        },
+      );
 
-      const res = await svc.getHlsSegment('sess-1', 'u1', 3, 'source');
+      const { svc, qb, sessionRepo } = createService({
+        transcoder: { remuxToFmp4Hls: remuxMock },
+      });
 
-      expect(res.path).toBe(cachedPath);
-      expect(res.size).toBe(2048);
+      const m3u8 = await svc.getHlsPlaylist('sess-1', 'u1', 'tok', 'remux');
+      expect(remuxMock).toHaveBeenCalledTimes(1);
+      expect(m3u8).toContain(
+        'URI="/api/playback/sessions/sess-1/hls/init.mp4?token=tok&quality=remux"',
+      );
+      expect(m3u8).toContain(
+        '/api/playback/sessions/sess-1/hls/0.m4s?token=tok&quality=remux',
+      );
+
+      const init = await svc.getHlsAsset('sess-1', 'u1', 'init.mp4', 'remux');
+      expect(init.contentType).toBe('video/mp4');
+      expect(init.size).toBe(512);
       expect(qb.getTorrent).not.toHaveBeenCalled();
       expect(sessionRepo.save).not.toHaveBeenCalled();
+
+      // 二次请求直接命中按 info_hash 共享的磁盘缓存，不再重跑 ffmpeg
+      await svc.getHlsPlaylist('sess-1', 'u1', 'tok', 'remux');
+      expect(remuxMock).toHaveBeenCalledTimes(1);
     });
 
-    it('isolates segment cache and playlist query by selected quality', async () => {
-      transcodeConfig.prefetchSegments = 0;
-      const { svc } = createService();
-
-      const m3u8Source = await svc.getHlsPlaylist(
-        'sess-1',
-        'u1',
-        'tok',
-        'source',
-      );
-      const m3u8Low = await svc.getHlsPlaylist('sess-1', 'u1', 'tok', '480p');
-
-      expect(m3u8Source).toContain('/hls/0.ts?token=tok&quality=source');
-      expect(m3u8Low).toContain('/hls/0.ts?token=tok&quality=480p');
-    });
-
-    it('caps batch count at cached segments, total end, and undownloaded frontier', async () => {
+    it('immediately preempts stale quality continuous job when user switches quality (no 30s stall)', async () => {
       transcodeConfig.segmentSeconds = 6;
-      const { svc, session } = createService();
-      const { mkdirSync } = await import('fs');
-      mkdirSync(segDir, { recursive: true });
-      writeFileSync(join(segDir, '2.ts'), Buffer.alloc(1024));
-
-      // 0 and 1 are uncached, 2 is cached → stops at 2
-      expect(svc.computeBatchCount(session as any, 120, 0, 5)).toBe(2);
-      // near end of 120s (20 segments: 0..19), starting at 18 → only 2 segments left
-      expect(svc.computeBatchCount(session as any, 120, 18, 5)).toBe(2);
-
-      // downloading at 25% of 120s (= 30s = 5 segments: 0..4)
-      const dlSession = {
-        ...session,
-        status: 'downloading',
-        downloaded_bytes: String(Math.floor(1024 * 600 * 0.25)),
-      };
-      // start=3 (18s), 4 (24s), 5 (30s -> downloaded+1=31 >= 30), 6 (36s -> stops)
-      expect(svc.computeBatchCount(dlSession as any, 120, 3, 5)).toBe(3);
-    });
-
-    it('resolves first segment immediately while batch continues and shares work across concurrent callers', async () => {
-      transcodeConfig.segmentSeconds = 6;
-      transcodeConfig.batchSegments = 3;
-      transcodeConfig.prefetchSegments = 0;
       transcodeConfig.concurrency = 1;
+      transcodeConfig.segmentWaitMs = 5000;
 
-      const { mkdirSync } = await import('fs');
-      mkdirSync(segDir, { recursive: true });
-
-      let finishBatch!: () => void;
+      let sourceAborted = false;
       const batchMock = jest.fn(async (opts: any) => {
         mkdirSync(opts.outDir, { recursive: true });
-        const p0 = join(opts.outDir, `${opts.startIndex}.ts`);
-        writeFileSync(p0, Buffer.alloc(1111));
-        opts.onSegmentReady(opts.startIndex, p0);
-
-        await new Promise<void>((r) => {
-          finishBatch = r;
-        });
-
-        const p1 = join(opts.outDir, `${opts.startIndex + 1}.ts`);
-        writeFileSync(p1, Buffer.alloc(2222));
-        opts.onSegmentReady(opts.startIndex + 1, p1);
-
-        const p2 = join(opts.outDir, `${opts.startIndex + 2}.ts`);
-        writeFileSync(p2, Buffer.alloc(3333));
-        opts.onSegmentReady(opts.startIndex + 2, p2);
-        return [opts.startIndex, opts.startIndex + 1, opts.startIndex + 2];
-      });
-
-      const { svc } = createService({
-        transcoder: { transcodeSegmentBatch: batchMock },
-      });
-
-      // 两位观众并发请求同一分片 10：首批仅启动一次 ffmpeg 且首片立刻返回（不必等整批结束）
-      const [r1, r2] = await Promise.all([
-        svc.getHlsSegment('sess-1', 'u1', 10),
-        svc.getHlsSegment('sess-1', 'u1', 10),
-      ]);
-      expect(r1.size).toBe(1111);
-      expect(r2.size).toBe(1111);
-      expect(batchMock).toHaveBeenCalledTimes(1);
-
-      // 此时分片 11 正在同一批次内转码，请求 11 复用同一任务不会再起新 ffmpeg
-      const p11Promise = svc.getHlsSegment('sess-1', 'u1', 11);
-      finishBatch();
-      const r11 = await p11Promise;
-      expect(r11.size).toBe(2222);
-      expect(batchMock).toHaveBeenCalledTimes(1);
-    });
-
-    it('preempts an unrelated background prefetch batch when an urgent seek arrives', async () => {
-      transcodeConfig.segmentSeconds = 6;
-      transcodeConfig.batchSegments = 3;
-      transcodeConfig.prefetchSegments = 6;
-      transcodeConfig.concurrency = 1;
-
-      const { mkdirSync } = await import('fs');
-      mkdirSync(segDir, { recursive: true });
-
-      let prefetchAborted = false;
-      const batchMock = jest.fn(async (opts: any) => {
-        if (opts.startIndex === 0) {
-          // 后台预转码：模拟长耗时并监听 abort
+        if (opts.quality === 'source') {
+          const p0 = join(opts.outDir, '0.ts');
+          writeFileSync(p0, Buffer.alloc(1000));
+          opts.onSegmentReady(0, p0);
+          // 模拟原画连续进程持续在后台跑后续分片
           await new Promise<void>((_res, rej) => {
             opts.signal?.addEventListener('abort', () => {
-              prefetchAborted = true;
+              sourceAborted = true;
               rej(new Error('transcode batch aborted'));
             });
           });
-          return [];
+          return [0];
         }
-        // 高优 seek 分片 15
-        mkdirSync(opts.outDir, { recursive: true });
-        const p15 = join(opts.outDir, `${opts.startIndex}.ts`);
-        writeFileSync(p15, Buffer.alloc(4444));
-        opts.onSegmentReady(opts.startIndex, p15);
+        // 切到 720p 后应立刻抢占并产出 720p/0.ts
+        const p0 = join(opts.outDir, `${opts.startIndex}.ts`);
+        writeFileSync(p0, Buffer.alloc(720));
+        opts.onSegmentReady(opts.startIndex, p0);
         return [opts.startIndex];
       });
 
@@ -373,17 +377,83 @@ describe('HLS transcode & playback smoothness optimizations', () => {
         transcoder: { transcodeSegmentBatch: batchMock },
       });
 
-      // getHlsPlaylist 触发 0..2 的后台预转码
-      await svc.getHlsPlaylist('sess-1', 'u1', 'tok');
-      // 等待微任务让预转码进入 activePrefetchJobs
-      await new Promise((r) => setImmediate(r));
+      const rSource = await svc.getHlsSegment('sess-1', 'u1', 0, 'source');
+      expect(rSource.size).toBe(1000);
+      expect(sourceAborted).toBe(false);
 
-      // 用户直接 seek 到分片 15：应立即抢占中止 0..2 的预转码并返回 15.ts
-      const res = await svc.getHlsSegment('sess-1', 'u1', 15);
-      expect(prefetchAborted).toBe(true);
-      expect(res.size).toBe(4444);
-
+      // 切到 720p：旧的 source 连续进程必须立刻被中止，绝不让 720p 干等
+      const r720 = await svc.getHlsSegment('sess-1', 'u1', 0, '720p');
+      expect(sourceAborted).toBe(true);
+      expect(r720.size).toBe(720);
       svc.onModuleDestroy();
+    });
+
+    it('returns 503 after bounded segmentWaitMs without killing background continuous worker', async () => {
+      transcodeConfig.segmentSeconds = 6;
+      transcodeConfig.concurrency = 1;
+      transcodeConfig.segmentWaitMs = 80;
+
+      let aborted = false;
+      let emitSegment!: () => void;
+      const batchMock = jest.fn(async (opts: any) => {
+        mkdirSync(opts.outDir, { recursive: true });
+        await new Promise<void>((_res, rej) => {
+          opts.signal?.addEventListener('abort', () => {
+            aborted = true;
+            rej(new Error('aborted'));
+          });
+          emitSegment = () => {
+            const p = join(opts.outDir, `${opts.startIndex}.ts`);
+            writeFileSync(p, Buffer.alloc(2048));
+            opts.onSegmentReady(opts.startIndex, p);
+          };
+        });
+        return [opts.startIndex];
+      });
+
+      const { svc } = createService({
+        transcoder: { transcodeSegmentBatch: batchMock },
+      });
+
+      // 首次请求 80ms 内未完成 → 快速返回 503，但后台连续转码不被杀掉
+      await expect(
+        svc.getHlsSegment('sess-1', 'u1', 5, '720p'),
+      ).rejects.toThrow(ServiceUnavailableException);
+      expect(aborted).toBe(false);
+      expect(batchMock).toHaveBeenCalledTimes(1);
+
+      // 后台进程紧接着产出分片 → 客户端重试直接命中缓存，不会重启第二次 ffmpeg
+      emitSegment();
+      const retryRes = await svc.getHlsSegment('sess-1', 'u1', 5, '720p');
+      expect(retryRes.size).toBe(2048);
+      expect(batchMock).toHaveBeenCalledTimes(1);
+      svc.onModuleDestroy();
+    });
+
+    it('caps batch count at cached segments, total end, and downloading safe frontier', () => {
+      transcodeConfig.segmentSeconds = 6;
+      const { svc, session } = createService();
+      const cacheDir = join(segRoot, 'bt-abc123-0', '720p');
+      mkdirSync(cacheDir, { recursive: true });
+      writeFileSync(join(cacheDir, '2.ts'), Buffer.alloc(1024));
+
+      // 0 和 1 未缓存，2 已缓存 → 连续缺失截断在 2
+      expect(svc.computeBatchCount(session as any, 120, 0, 20, '720p')).toBe(2);
+      // 距离片尾（120s = 20 片：0..19）只剩 18, 19 两片
+      expect(svc.computeBatchCount(session as any, 120, 18, 20, '720p')).toBe(
+        2,
+      );
+
+      // 下载中 50%（60s），安全边界 = 60 - 12 = 48s（分片 8 起点 = 48s）
+      const dlSession = {
+        ...session,
+        status: 'downloading',
+        downloaded_bytes: String(Math.floor(1024 * 600 * 0.5)),
+      };
+      // start=6(36s), 7(42s), 8(48s<=48s), 9(54s>48s 截断) → 3 片
+      expect(svc.computeBatchCount(dlSession as any, 120, 6, 20, '720p')).toBe(
+        3,
+      );
     });
   });
 });

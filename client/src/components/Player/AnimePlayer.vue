@@ -77,6 +77,7 @@ const emit = defineEmits<{
   seek: [currentTime: number]
   error: []
   'quality-change': [quality: string]
+  'remux-failed': []
 }>()
 
 function onSelectQuality(val: string) {
@@ -312,30 +313,55 @@ function createPlayer(url: string) {
     options.type = 'm3u8'
     options.customType = {
       m3u8(video: HTMLVideoElement, u: string, art: Artplayer) {
+        const isRemuxStream = /[?&]quality=remux\b/i.test(u)
+        let remuxFallbackTriggered = false
+        const triggerRemuxFallback = () => {
+          if (!isRemuxStream || remuxFallbackTriggered) return
+          remuxFallbackTriggered = true
+          hint.value = '当前浏览器不支持原画直出解码，已自动切换为兼容转码档位'
+          emit('remux-failed')
+        }
+
         if (Hls.isSupported()) {
           const hls = new Hls({
             enableWorker: true,
-            // 服务端批量预转码 + 磁盘缓存：前向预加载约 25 片（150s / 2.5 分钟），暂停时也能攒足缓冲；
-            // 已播超过 30s 的旧缓冲自动回收，兼顾流畅度与移动端 MSE 内存占用
-            maxBufferLength: 150,
-            maxMaxBufferLength: 240,
-            maxBufferSize: 150 * 1000 * 1000,
+            // 服务端已改为连续单进程整集落盘缓存：前端保持轻量 36s（约 6 片）前向缓冲即可，
+            // 避免切点/拖动产生多余请求，已播超过 30s 的旧缓冲自动回收
+            maxBufferLength: 36,
+            maxMaxBufferLength: 60,
             backBufferLength: 30,
             startFragPrefetch: true,
             maxBufferHole: 0.5,
-            fragLoadPolicy: {
+            manifestLoadPolicy: {
               default: {
-                maxTimeToFirstByteMs: 30000,
-                maxLoadTimeMs: 120000,
+                maxTimeToFirstByteMs: 20000,
+                maxLoadTimeMs: 30000,
                 timeoutRetry: {
-                  maxNumRetry: 10,
-                  retryDelayMs: 1000,
-                  maxRetryDelayMs: 6000,
+                  maxNumRetry: 6,
+                  retryDelayMs: 1500,
+                  maxRetryDelayMs: 3000,
                 },
                 errorRetry: {
-                  maxNumRetry: 10,
-                  retryDelayMs: 1000,
-                  maxRetryDelayMs: 6000,
+                  maxNumRetry: 6,
+                  retryDelayMs: 1500,
+                  maxRetryDelayMs: 3000,
+                },
+              },
+            },
+            fragLoadPolicy: {
+              default: {
+                // 配合后端 12s 有界等待 + 503 Retry-After 退避：不干等 30s 超时，1.5s 后快速重试命中
+                maxTimeToFirstByteMs: 20000,
+                maxLoadTimeMs: 60000,
+                timeoutRetry: {
+                  maxNumRetry: 15,
+                  retryDelayMs: 1500,
+                  maxRetryDelayMs: 3000,
+                },
+                errorRetry: {
+                  maxNumRetry: 15,
+                  retryDelayMs: 1500,
+                  maxRetryDelayMs: 3000,
                 },
               },
             },
@@ -343,15 +369,28 @@ function createPlayer(url: string) {
               xhr.withCredentials = false
             },
           })
-          // 致命媒体/网络错误优先就地恢复，避免直接销毁重建整个播放器导致画面黑屏回跳
+          // 致命媒体/网络错误优先就地恢复；原画直出若浏览器实际解码失败则自动无感降级到 H.264 720p
           let mediaRecoverCount = 0
           let networkRecoverCount = 0
           hls.on(Hls.Events.ERROR, (_event, data) => {
-            if (!data.fatal) return
-            if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoverCount < 3) {
-              mediaRecoverCount += 1
-              hls.recoverMediaError()
+            if (
+              isRemuxStream &&
+              data.details === Hls.ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR
+            ) {
+              triggerRemuxFallback()
               return
+            }
+            if (!data.fatal) return
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+              if (isRemuxStream && mediaRecoverCount >= 1) {
+                triggerRemuxFallback()
+                return
+              }
+              if (mediaRecoverCount < 3) {
+                mediaRecoverCount += 1
+                hls.recoverMediaError()
+                return
+              }
             }
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoverCount < 3) {
               networkRecoverCount += 1
@@ -368,6 +407,9 @@ function createPlayer(url: string) {
             }
           })
         } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+          if (isRemuxStream) {
+            video.addEventListener('error', triggerRemuxFallback, { once: true })
+          }
           video.src = u
         } else {
           art.notice.show = '当前浏览器不支持 HLS'
@@ -675,7 +717,7 @@ defineExpose({ seekTo, setPaused, setPlaybackRate, getPlaybackRate, getPlayer, c
     }
 
     &-quality {
-      width: 148px;
+      width: 196px;
     }
 
     &-select {

@@ -150,15 +150,25 @@ export const transcodeConfig = {
    * 都没有时回落 libx264。也可显式指定编码器名。
    */
   videoEncoder: (process.env.PLAYBACK_VIDEO_ENCODER || 'auto').trim(),
-  /** libx264 预设；硬件编码忽略该值 */
+  /** libx264 预设（720p / 480p 默认 veryfast）；硬件编码忽略该值 */
   preset: (process.env.PLAYBACK_TRANSCODE_PRESET || 'veryfast').trim(),
+  /**
+   * 1080p 原画软转预设（仅 quality=source 且走 libx264 生效）：
+   * 2 核及以下默认 superfast（空间换时间，稳住 ~2x 实时速度防后半段掉帧）；4 核+ 沿用 preset。
+   */
+  sourcePreset: (
+    process.env.PLAYBACK_TRANSCODE_SOURCE_PRESET ||
+    (cpuCount <= 2
+      ? 'superfast'
+      : process.env.PLAYBACK_TRANSCODE_PRESET || 'veryfast')
+  ).trim(),
   /** libx264 恒定质量系数（18~30，默认 23；越大越省 CPU 与码率） */
   crf: parseOptionalInt(process.env.PLAYBACK_TRANSCODE_CRF, 23, 18, 30),
   /** 转码输出码率上限 */
   maxBitrate: (process.env.PLAYBACK_TRANSCODE_MAX_BITRATE || '6M').trim(),
   /**
    * 转码最大输出高度（像素）：
-   * - 未配置（null）：2 核及以下机器走软件 libx264 时自动降至 720p（像素量降 2.25x，防 2C2G 持续满载限频）；
+   * - 未配置（null）：2 核及以下机器走软件 libx264 时自动推荐 720p（像素量降 2.25x，防 2C2G 持续满载限频）；
    *   硬件编码或 4 核以上默认保持原分辨率；
    * - 显式设 0：强制保持原分辨率；
    * - 显式设 720 / 1080 等正数：按该高度等比限高（不放大）。
@@ -179,21 +189,23 @@ export const transcodeConfig = {
     4,
   ),
   /**
-   * 单次批量 HLS 切片包含的分片数（默认 5 片 = 30s）：
-   * 复用同一 ffmpeg 进程顺序解码，省去逐片冷启与 HEVC 长 GOP 重复回溯解码（实测提速 ~30%~40%），
-   * 且配合 `-hls_flags temp_file` 每完成 1 片即刻对外返回，不拖慢首片响应。
+   * 单次分片 HTTP 请求的最长等待时间（毫秒，默认 12000ms）：
+   * 超时后立刻返回 503 + Retry-After 让前端快速退避重试（后台连续转码继续不中断），避免卡死 30s 报超时。
    */
+  segmentWaitMs: parseOptionalInt(
+    process.env.PLAYBACK_HLS_SEGMENT_WAIT_MS,
+    12000,
+    3000,
+    60000,
+  ),
+  /** 单次批量切片兼容参数（连续单进程模式下默认一路转至片尾/已缓存边界） */
   batchSegments: parseOptionalInt(
     process.env.PLAYBACK_HLS_BATCH_SEGMENTS,
     5,
     1,
     12,
   ),
-  /**
-   * 后台预转码前瞻分片数（默认 24 片 = 144s）：
-   * 播放或暂停等待期间在低优先级队列提前把后续分片转到磁盘，播放时直接命中缓存（0ms 等待）；
-   * 设为 0 可关闭预转码。
-   */
+  /** 后台预转码窗口兼容参数 */
   prefetchSegments: parseOptionalInt(
     process.env.PLAYBACK_HLS_PREFETCH_SEGMENTS,
     24,
@@ -203,14 +215,20 @@ export const transcodeConfig = {
   /**
    * HLS 分片时长（秒）。
    *
-   * mkv/HEVC 走「按需批量分片转码 + 静态 m3u8」：playlist 里带全部 EXTINF，
-   * 播放器因此知道总时长、能随意 seek；每个分片第一次被请求时触发批量转码并落缓存。
+   * mkv/HEVC 走「零转码 fMP4 直出（支持端）或连续单进程 H.264 转码（降级端）+ 按文件哈希共享磁盘缓存」。
    */
   segmentSeconds: Math.max(2, Number(process.env.PLAYBACK_HLS_SEGMENT || 6)),
   /** 分片缓存目录（默认系统临时目录） */
   hlsCacheDir: (process.env.PLAYBACK_HLS_CACHE_DIR || '').trim(),
-  /** 缓存保留时长（小时），超过后由定时器清理 */
-  hlsCacheTtlHours: Number(process.env.PLAYBACK_HLS_CACHE_TTL_HOURS || 6),
+  /** 缓存保留时长（小时，默认 24 小时，配合 LRU 容量上限自动淘汰） */
+  hlsCacheTtlHours: Number(process.env.PLAYBACK_HLS_CACHE_TTL_HOURS || 24),
+  /** 缓存磁盘上限（MB，默认 3072 MB = 3 GB；超限时按最近访问时间 LRU 淘汰整集目录） */
+  hlsCacheMaxMb: parseOptionalInt(
+    process.env.PLAYBACK_HLS_CACHE_MAX_MB,
+    3072,
+    256,
+    65536,
+  ),
 };
 
 /** 可选：仅运维在服务端代拉外网时配置 */

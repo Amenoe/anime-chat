@@ -9,7 +9,7 @@ export type PlaybackStatus =
   | 'ready'
   | 'failed'
 
-export type TranscodeQuality = 'source' | '720p' | '480p'
+export type TranscodeQuality = 'remux' | 'source' | '720p' | '480p'
 
 export type TranscodeQualityOption = {
   key: TranscodeQuality
@@ -33,9 +33,16 @@ export type PlaybackSessionView = {
   playMode: 'progressive' | 'stream' | 'hls'
   /** true = mkv/HEVC 等，需要服务端 ffmpeg 转封装后再播 */
   remuxRequired?: boolean
+  /** true = 文件已下完且后端支持无损 fMP4 直出（前端结合 MediaSource 探测是否启用） */
+  directRemuxSupported?: boolean
+  /** 片源视频编码信息（用于前端精确探测是否支持 HEVC/H.264 零转码直出） */
+  videoCodec?: string
+  videoProfile?: string
+  videoLevel?: number
+  videoPixFmt?: string
   /** 转码播放时可选清晰度列表（原画 / 720p / 480p） */
   transcodeQualities?: TranscodeQualityOption[]
-  /** 服务端推荐默认清晰度 */
+  /** 服务端推荐默认转码清晰度 */
   defaultQuality?: TranscodeQuality
 }
 

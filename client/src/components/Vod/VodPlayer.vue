@@ -79,7 +79,18 @@
         @pause="onPause"
         @seek="onSeek"
         @quality-change="onQualityChange"
+        @remux-failed="onRemuxFailed"
       />
+      <div v-else-if="isWaitingDownload" class="vod-player__placeholder vod-player__downloading">
+        <p class="vod-player__dl-title">{{ session?.fileName || '正在获取种子信息…' }}</p>
+        <el-progress class="vod-player__dl-bar" :percentage="progressPercent" :stroke-width="8" />
+        <p class="vod-player__dl-meta">
+          {{ statusLabel }} · {{ progressText }} · 下载完成后自动启用原画直出起播
+        </p>
+        <el-button v-if="canForceEarlyPlay" size="small" plain @click="onForceEarlyPlay">
+          不等待，提前边下边播（转码）
+        </el-button>
+      </div>
       <div v-else class="vod-player__placeholder">
         <template v-if="isHost">
           {{ waitingMeta ? '正在获取种子信息…' : '粘贴磁力/直链，或搜索资源后点一条开始播放' }}
@@ -196,7 +207,27 @@ function formatBytes(n: number) {
   return `${v.toFixed(i ? 1 : 0)} ${u[i]}`
 }
 
-const { qualityOptions, defaultQuality, activeQuality, setQuality } = useHlsQuality(session)
+const { qualityOptions, defaultQuality, activeQuality, setQuality, markRemuxFailed } =
+  useHlsQuality(session)
+/** 用户手动选择「不等待，提前边下边播（转码）」标记（切换会话自动重置） */
+const forceStreamWhileDownloading = ref(false)
+
+const isWaitingDownload = computed(() => {
+  const s = session.value
+  return !!s && !isStreamSession.value && s.status !== 'ready' && s.status !== 'failed'
+})
+
+const canForceEarlyPlay = computed(() => {
+  const s = session.value
+  if (!s || !isWaitingDownload.value || !s.fileName) return false
+  return s.status === 'playable' || progressPercent.value >= 3
+})
+
+function canMountPlayer(s: PlaybackSessionView) {
+  if (!s.fileName || s.status === 'failed') return false
+  if (s.playMode !== 'progressive') return true
+  return s.status === 'ready' || forceStreamWhileDownloading.value
+}
 
 /** 用**当前用户自己**的 token 生成播放地址（mkv/HEVC 走 HLS 分片，带上所选清晰度） */
 function urlFor(s: PlaybackSessionView) {
@@ -207,7 +238,22 @@ function urlFor(s: PlaybackSessionView) {
 
 function onQualityChange(q: string) {
   setQuality(q)
-  if (session.value?.remuxRequired && session.value.fileName && session.value.status !== 'failed') {
+  if (session.value?.remuxRequired && canMountPlayer(session.value)) {
+    playUrl.value = urlFor(session.value)
+  }
+}
+
+function onRemuxFailed() {
+  markRemuxFailed()
+  if (session.value?.remuxRequired && canMountPlayer(session.value)) {
+    playUrl.value = urlFor(session.value)
+  }
+}
+
+function onForceEarlyPlay() {
+  forceStreamWhileDownloading.value = true
+  if (session.value && canMountPlayer(session.value)) {
+    waitingMeta.value = false
     playUrl.value = urlFor(session.value)
   }
 }
@@ -226,9 +272,11 @@ async function refresh() {
     const s = await getPlaybackSession(id)
     if (activeSessionId.value && activeSessionId.value !== id) return
     session.value = s
-    if (!playUrl.value && s.fileName && s.status !== 'failed') {
+    if (canMountPlayer(s)) {
       waitingMeta.value = false
-      playUrl.value = urlFor(s)
+      if (!playUrl.value) playUrl.value = urlFor(s)
+    } else if (s.fileName) {
+      waitingMeta.value = false
     }
     if (s.status === 'failed' || s.status === 'ready') stopPoll()
   } catch {
@@ -251,6 +299,7 @@ watch(
     pollSessionId = id || ''
     session.value = null
     playUrl.value = null
+    forceStreamWhileDownloading.value = false
     waitingMeta.value = !!id && isHost.value
     if (!id) return
     await refresh()
@@ -348,6 +397,7 @@ async function beginSession(kind: 'bt' | 'stream', uri: string, titleText?: stri
     })
     session.value = null
     playUrl.value = null
+    forceStreamWhileDownloading.value = false
     waitingMeta.value = true
     await refreshById(s.id)
   } catch (e: any) {
@@ -368,11 +418,15 @@ async function refreshById(id: string) {
     const s = await getPlaybackSession(id)
     if (activeSessionId.value && activeSessionId.value !== id) return
     session.value = s
-    if (s.fileName && s.status !== 'failed') {
+    if (canMountPlayer(s)) {
       waitingMeta.value = false
       playUrl.value = urlFor(s)
+    } else if (s.fileName) {
+      waitingMeta.value = false
     }
-    startPoll(id)
+    if (s.status !== 'ready' && s.status !== 'failed') {
+      startPoll(id)
+    }
   } catch {
     /* 广播回来后会再加载 */
   }
@@ -521,6 +575,32 @@ onBeforeUnmount(() => {
     border: 1px dashed rgba(104, 198, 189, 0.3);
     color: var(--font-unactive-color);
     font-size: 13px;
+  }
+
+  &__downloading {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  &__dl-title {
+    margin: 0;
+    max-width: 90%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--font-color);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  &__dl-bar {
+    width: min(380px, 86%);
+  }
+
+  &__dl-meta {
+    margin: 0;
+    font-size: 12px;
+    color: var(--font-unactive-color);
   }
 
   &__status {

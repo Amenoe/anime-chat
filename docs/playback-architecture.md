@@ -137,40 +137,47 @@ PLAYBACK_VIDEO_ENCODER=auto        # auto | h264_videotoolbox | h264_nvenc | lib
 PLAYBACK_TRANSCODE_PRESET=veryfast # libx264 预设（veryfast / superfast）
 PLAYBACK_TRANSCODE_CRF=23          # libx264 质量系数（18~30）
 PLAYBACK_TRANSCODE_MAX_BITRATE=6M
-PLAYBACK_TRANSCODE_MAX_HEIGHT=     # 留空自动：2 核以下 libx264 限高 720p，硬件/4核+ 原分辨率；设 0 强制原画
-PLAYBACK_TRANSCODE_CONCURRENCY=    # 留空自动：floor(cores/2)（2 核为 1，防双进程争抢 vCPU）
+PLAYBACK_TRANSCODE_PRESET=veryfast     # 720p / 480p 软转预设
+PLAYBACK_TRANSCODE_SOURCE_PRESET=      # 1080p 原画软转预设（2 核及以下默认 superfast，4 核+ 沿用 preset）
+PLAYBACK_TRANSCODE_CRF=23              # 恒定质量系数（18~30）
+PLAYBACK_TRANSCODE_MAX_BITRATE=6M
+PLAYBACK_TRANSCODE_MAX_HEIGHT=         # 留空自动：2 核以下 libx264 推荐 720p，硬件/4核+ 原分辨率；设 0 强制原画
+PLAYBACK_TRANSCODE_CONCURRENCY=        # 留空自动：floor(cores/2)（2 核为 1，防双进程争抢 vCPU）
 ```
 
-### mkv / HEVC：HLS 批量分片转码 + 后台前瞻预转码
+### mkv / HEVC：零转码 fMP4 直出优先 + Jellyfin 式连续单进程转码 + 哈希共享缓存
 
 为什么不是一条 fMP4 流：fragmented mp4 没有 moov 索引，`<video>` 的 `duration` 只能是
 「已经收到的部分」（实测停在 20 秒），进度条拖不动。
 
-现在：
+现在采用**混合双路径 + 空间换时间**架构：
 
-- `GET /api/playback/sessions/:id/hls.m3u8?token=&quality=source|720p|480p` **一次性返回全部 `#EXTINF` + `#EXT-X-ENDLIST`**，
-  播放器据此算出真实总时长（实测 24:00），进度条可以拖；同时立即在低优先级队列预热片头分片
-- `GET .../hls/:index.ts?token=&quality=source|720p|480p` 按清晰度隔离缓存子目录（`<sessionId>/<quality>/<index>.ts`，字幕仍放根目录共用），命中磁盘缓存直接返回；未命中时以**单次 ffmpeg 批量切片**
-  （默认连续 5 片 = 30s，`-f hls -hls_flags temp_file -output_ts_offset` + `-force_key_frames`）
-  产出：`temp_file` 保证首片一完成（~2s）立刻对外返回，同进程无缝继续把后 4 片写入缓存，
-  省去逐片冷启与 HEVC 长 GOP 重复回溯解码；同一分片并发请求（多人同看）复用同一个任务
-- **后台滑动窗口预转码**：每次播放/命中分片时自动在低优先级队列保持前方 `PLAYBACK_HLS_PREFETCH_SEGMENTS`
-  （默认 24 片 = 144s，空闲超时 180s）已转码缓存，满窗停手不白烧 CPU；高优客户端 seek 或切清晰度时立即抢占中止无关预转码（已落盘分片保留）
-- **手动清晰度切换与 2C2G 默认推荐**：`GET /api/playback/sessions/:id` 对转码会话返回 `transcodeQualities`（`原画 / 高清 720p / 流畅 480p`，按片源实际分辨率过滤不放大）与 `defaultQuality`（2 核以下软解默认推荐 `720p`，片源本身 ≤720p 时自动落回 `source`，高配/硬解默认 `source`）；播放器底部控制条支持房主与观众各自一键切换清晰度并持久化至 `localStorage`，切画质自动保留当前播放进度与播放状态且不向房间误广播 `pause/seek`；`ready` 会话的分片请求跳过 qB HTTP 与 MySQL 写入
-- **多端平滑同步**（`usePlaybackSync`）：观众端按本地收到状态的单调时钟差计算目标进度（彻底规避电脑时钟偏差导致每 8s 误 seek），
-  `1.0s~3.5s` 小偏差通过 `1.08x / 0.92x` 倍速无感追平，仅超 `3.5s` 或暂停对齐时硬 seek；hls.js 前向缓冲提升至 150s（约 25 片，上限 240s / 150MB，已播 30s 自动回收）、开启 `startFragPrefetch` 并内置 fatal error 就地恢复
-- ⚠️ **分片必须保留连续时间戳**（批量路径 `-output_ts_offset`，单分片兜底 `-copyts`）。每段都从 0 开始会让 hls.js 认为第二段时间戳回退，表现出来就是「播到第一个分片末尾卡住」
-- 缓存目录 `PLAYBACK_HLS_CACHE_DIR`（默认系统 tmp），保留 `PLAYBACK_HLS_CACHE_TTL_HOURS`（默认 6 小时），每 30 分钟扫一次
-- 边下边播：请求到「尚未下载」的分片返回 503，hls.js 按 `fragLoadPolicy` 退避重试
+- **路径 A · 零转码直出（`quality=remux`，默认首选）**：
+  - `ffprobe` 探测片源 `videoCodec / videoProfile / videoLevel / videoPixFmt / audioChannels` 并随 `GET /api/playback/sessions/:id` 下发；
+  - 片源下载完成（`status === 'ready'`）且浏览器 `MediaSource.isTypeSupported`（或 iOS Safari 原生 HLS）通过后，默认走 `GET .../hls.m3u8?quality=remux`；
+  - 服务端单次 `ffmpeg -c:v copy`（HEVC 打 `-tag:v hvc1`，双声道 AAC/MP3 直拷、其余极速转双声道 AAC）整集封装为 fMP4 HLS（`init.mp4` + 关键帧对齐 `.m4s` + `index.m3u8`，**2C2G 上整集 24 分钟 1080p HEVC-10bit 仅耗时 ~2.7 秒**），之后所有支持端全程 **0 CPU、任意进度秒跳**；
+  - 若设备 `isTypeSupported` 误报导致播放期解码失败，`AnimePlayer` 自动触发 `remux-failed` 无感降级至 `高清 720p` 并在当前会话记住该编码。
+- **路径 B · Jellyfin 式连续单进程 H.264 转码（`quality=source|720p|480p`，不支持直出端降级）**：
+  - 按需触发，从请求分片起拉起**单个常驻连续 FFmpeg 进程一路写至片尾或已缓存边界**（`-f hls -hls_flags temp_file -output_ts_offset` + `-force_key_frames`），不再每 5 片反复冷启与重复回溯 HEVC GOP；
+  - 切清晰度、大幅拖动（超出前沿 3 片）或切新剧集时，立即抢占中止无关旧进程（已落盘分片全部保留），彻底杜绝旧预转码阻塞新请求 30s 超时；
+  - **12s 有界等待 + 503 退避**：单次分片 HTTP 最长等待 `PLAYBACK_HLS_SEGMENT_WAIT_MS`（默认 12s），未完即返回 `503` + `Retry-After: 2`（后台连续进程不中断），前端 1.5s 后重试即命中，避免连接挂死 30s；
+  - 编码预设：`720p / 480p` 走 `veryfast`（兼顾画质与体积），2 核下 `1080p` 软转走 `superfast`（空间换时间，稳住 ~2x 实时）。
+- **按文件哈希共享缓存 + TTL/LRU 磁盘配额**：
+  - 缓存键改为 `bt-<infoHash>-<fileIndex>`（非 BT 兜底路径+体积哈希），跨房间 / 重复点播零转码直接复用；字幕同样共享于媒体根目录；
+  - `cleanupSegmentCache()` 结合 `PLAYBACK_HLS_CACHE_TTL_HOURS`（默认 24h）与 `PLAYBACK_HLS_CACHE_MAX_MB`（默认 `3072` MB = 3 GB）按最近访问时间 LRU 淘汰，保护 60s 内活跃播放目录不被误删。
+- **下载等待与轻量前端缓冲**：
+  - BT 会话默认在播放器区域展示下载进度页，下完后自动以原画直出起播（无 503 转圈）；慢种时提供「不等待，提前边下边播（转码）」按钮；
+  - 服务端整集落盘后前端无需大缓冲，hls.js 回调至轻量 `maxBufferLength: 36s / maxMaxBufferLength: 60s / backBufferLength: 30s`；多端同步由 `usePlaybackSync` 按本地单调时钟 + `1.08x/0.92x` 倍速无感追平。
+- ⚠️ **分片必须保留连续时间戳**（连续路径 `-output_ts_offset`，单分片兜底 `-copyts`）。每段都从 0 开始会让 hls.js 认为第二段时间戳回退，表现出来就是「播到第一个分片末尾卡住」
 
 配置：
 
 ```env
 PLAYBACK_HLS_SEGMENT=6                 # 分片时长（秒）
-PLAYBACK_HLS_BATCH_SEGMENTS=5          # 单次批量转码分片数（默认 5 片 = 30s）
-PLAYBACK_HLS_PREFETCH_SEGMENTS=24      # 后台前瞻预转码窗口（默认 24 片 = 144s，0=关闭）
+PLAYBACK_HLS_SEGMENT_WAIT_MS=12000     # 单次分片 HTTP 最长等待（毫秒，超时返回 503 + Retry-After）
 PLAYBACK_HLS_CACHE_DIR=                # 默认 <tmp>/anime-chat-hls
-PLAYBACK_HLS_CACHE_TTL_HOURS=6
+PLAYBACK_HLS_CACHE_TTL_HOURS=24        # 缓存保留时长（小时）
+PLAYBACK_HLS_CACHE_MAX_MB=3072         # 缓存总磁盘上限（MB，超限按 LRU 淘汰整集目录）
 ```
 
 ## 字幕（只支持内嵌）
