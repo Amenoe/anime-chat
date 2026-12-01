@@ -1,8 +1,9 @@
 ---
 name: ship-code
 description: >
-  AI_Teams 工作区提交流水线：CR → TS 校验 → build → commit → push。
+  AI_Teams 工作区提交流水线：CR → TS 校验 → build → 本地 commit（push 需用户确认）。
   每完成一个开发/修改步骤并验收通过后，或用户说「提交代码」「提交并 push」「前后端提交」时必须使用。
+  默认仅本地 commit，仅当用户明确确认没问题或要求推送时再执行 git push。
   仓库：anime-chat 单仓（client/ + server/ + docs/）一次提交；anime-ai 独立仓单独提交；禁止 Claude commit 元数据。
 ---
 
@@ -27,11 +28,12 @@ description: >
 4. type-check（exit 0）
 5. build（exit 0）
 6. `git add <paths>`（显式指定路径，避免 `git add .` 误带无关改动或根目录空锁文件）→ `git commit -m "<emoji><type>(<scope>): <中文标题>" -m "<分模块详细变更正文>"`（无 Claude/AI trailer）
-7. `git push origin HEAD`
+7. `git push origin HEAD`（**需等用户确认没问题后再执行**；仅当用户明确要求推送时直接执行）
 8. 汇报表格 + CR 摘要
 
 ## 本地约束
 
+- 默认先本地 commit 并汇报改动与验收结果，等用户确认无误后再 push
 - 不擅自 `git restore` 用户主动删除或修改的文件
 - **anime-chat 是单仓**：`client/`、`server/`、`docs/` 一条 commit、一次 push；`anime-ai` 单独一条
 - 前端 husky：`chmod +x .husky/pre-commit .husky/commit-msg`；lint-staged 只处理暂存文件（`eslint --fix` / `prettier --write`，勿写死整仓 glob）

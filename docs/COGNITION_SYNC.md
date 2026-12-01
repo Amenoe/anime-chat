@@ -180,8 +180,8 @@ pnpm run e2e:core    # 放映大厅、追番闭环、聊天媒体、健康检查
 
 - emoji 前缀 Angular 风格，中文 subject：`🌟feat` `🐛fix` `📝docs` `💎style` `🌠refactor`
   `🚀perf` `🚨test` `📦build` `👷ci` `🔂revert`
-- 每完成一个步骤验收后即执行校验、提交并推送；commit 须附分模块/分条目的详细中文正文（写明关键行为变化与联动文档）
-- 流程：CR → lint/prettier → type-check → build → 小步 commit → `merge --no-ff` 回 `main`
-  → `push origin main` → 删分支
+- 每完成一个步骤验收后即执行校验并先在本地提交，待用户确认无误后再推送至远端；commit 须附分模块/分条目的详细中文正文（写明关键行为变化与联动文档）
+- 流程：CR → lint/prettier → type-check → build → 小步本地 commit → `merge --no-ff` 回 `main`
+  → 待用户确认后 `push origin main` → 删分支
 - **`.env*` 一律不提交**
 - 禁止提交 Claude 元数据 trailer
