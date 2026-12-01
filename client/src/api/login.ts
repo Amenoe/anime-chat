@@ -34,6 +34,16 @@ export function logout(refreshToken: string) {
   })
 }
 
+/** 销毁废弃的未设密游客账号（切号或退出时立即级联清理） */
+export function discardGuest(accessToken?: string) {
+  return request.post<{ discarded: boolean }>({
+    url: '/auth/guest/discard',
+    skipAuthRefresh: true,
+    silentError: true,
+    ...(accessToken ? { headers: { Authorization: `Bearer ${accessToken}` } } : {}),
+  })
+}
+
 export function getUserInfo(userid: string) {
   return request.get<IUserInfo>({
     url: `/user/${userid}`,

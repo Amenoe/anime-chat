@@ -1,4 +1,5 @@
 import {
+  discardGuest,
   getUserInfo,
   guestLogin,
   login,
@@ -116,13 +117,20 @@ export const useLoginStore = defineStore('login', () => {
     }
   }
 
-  /** 切换账号：先登录目标账号再尽量吊销上一个账号的 refreshToken */
+  /** 切换账号：先登录目标账号，再立即清理/吊销上一个账号 */
   async function switchAccountAction(data: apiType.ILogin) {
     const prevRefresh = refreshTokenValue.value || localCache.getCache('refreshToken')
+    const prevAccess = accessToken.value || token.value || localCache.getCache('token')
     const prevUserId = userInfo.value?.user_id
+    const prevIsGuest = userInfo.value?.has_password === false
     await loginAction(data)
-    if (prevRefresh && userInfo.value?.user_id !== prevUserId) {
-      void logout(prevRefresh).catch(() => undefined)
+    if (prevUserId && userInfo.value?.user_id !== prevUserId) {
+      if (prevIsGuest && prevAccess) {
+        // await 确保切换弹窗关闭前废弃游客已在库中彻底清除
+        await discardGuest(prevAccess).catch(() => undefined)
+      } else if (prevRefresh) {
+        void logout(prevRefresh).catch(() => undefined)
+      }
     }
   }
 
@@ -170,13 +178,21 @@ export const useLoginStore = defineStore('login', () => {
   }
 
   /**
-   * 主动登出：先让后端吊销 refreshToken（否则该 token 仍可换新 accessToken），
-   * 再清理本地并默认自动分配新的随机游客账号继续浏览。
+   * 主动登出：
+   * - 未设密游客直接调 discardGuest 级联删号（避免废弃游客滞留库中）；
+   * - 已设密账号吊销当前设备的 refreshToken；
+   * 清理本地后默认自动分配新的随机游客账号继续浏览。
    */
   async function logoutAction(recreateGuest = true) {
-    const value = refreshTokenValue.value || localCache.getCache('refreshToken')
+    const refreshVal = refreshTokenValue.value || localCache.getCache('refreshToken')
+    const accessVal = accessToken.value || token.value || localCache.getCache('token')
+    const isGuest = userInfo.value?.has_password === false
     try {
-      if (value) await logout(value)
+      if (isGuest && accessVal) {
+        await discardGuest(accessVal)
+      } else if (refreshVal) {
+        await logout(refreshVal)
+      }
     } catch {
       // 忽略：本地登出优先
     } finally {

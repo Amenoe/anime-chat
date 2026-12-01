@@ -67,4 +67,12 @@ export class AuthController {
   async logout(@Body() body: LogoutDto) {
     return await this.authService.logout(body?.refreshToken);
   }
+
+  /** 销毁未设密游客账号：切号或退出时级联清理废弃游客 */
+  @UseGuards(AuthGuard('jwt'))
+  @HttpCode(200)
+  @Post('guest/discard')
+  async discardGuest(@Req() req) {
+    return await this.authService.discardGuest(req.user);
+  }
 }

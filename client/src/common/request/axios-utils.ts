@@ -105,9 +105,14 @@ export default class AxiosUtils {
     if (this.instance === null) return
     this.instance.interceptors.request.use((request) => {
       const token = localCache.getCache('token')
-      if (token) {
-        if (request && request.headers) {
-          request.headers.Authorization = `Bearer ${token}`
+      if (token && request && request.headers) {
+        const headers: any = request.headers
+        const hasExplicitAuth =
+          typeof headers.get === 'function'
+            ? Boolean(headers.get('Authorization') || headers.get('authorization'))
+            : Boolean(headers.Authorization || headers.authorization)
+        if (!hasExplicitAuth) {
+          headers.Authorization = `Bearer ${token}`
         }
       }
       // FormData 上传时删除手动 Content-Type，让浏览器自动带 boundary

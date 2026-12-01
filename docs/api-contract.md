@@ -44,6 +44,12 @@
 - 内置轻量内存 IP 滑动窗口限流（非本机 IP 1 分钟最多 10 次、1 小时最多 30 次；超限返回 `429`）。
 - 未设置密码的游客号不支持通过 `POST /api/auth/login` 登录（返回 `400`），需先在个人中心修改并设置密码。
 
+### POST `/api/auth/guest/discard` — JWT
+
+供前端在未设密游客「切换账号」或「退出登录」时立即级联清理废弃游客记录。
+
+- **安全双护栏**：仅当当前用户 `password` 为空且 `role !== 'root'` 时执行 `AccountCleanupService.purge()` 并吊销会话，返回 `{ "discarded": true }`；已设密账号或管理员调用时仅返回 `{ "discarded": false }`，绝不误删。
+
 ### POST `/api/auth/login`
 
 Body：`{ "username", "password" }`

@@ -7,6 +7,7 @@ import { PassportModule } from '@nestjs/passport';
 import { LocalStrategy } from './local.strategy';
 import { JwtModule } from '@nestjs/jwt';
 import { jwtConfig } from 'src/core/config/config';
+import { AccountCleanupModule } from 'src/account/account-cleanup.module';
 import { JwtStrategy } from './jwt.strategy';
 import { UserService } from 'src/user/user.service';
 import { RefreshToken } from './entities/refresh-token.entity';
@@ -22,6 +23,7 @@ const jwtModule = JwtModule.register({
     TypeOrmModule.forFeature([User, RefreshToken]),
     PassportModule,
     jwtModule,
+    AccountCleanupModule,
   ],
   controllers: [AuthController],
   providers: [

@@ -21,7 +21,7 @@
 | 启动 | `pnpm dev` | `pnpm start:dev` | `mvn spring-boot:run` |
 | 类型检查 | `pnpm type-check` | `pnpm exec tsc --noEmit -p tsconfig.build.json` | `mvn -q -B clean compile` |
 | 构建 | `pnpm build`（type-check + build-only） | `pnpm run build` | `mvn -B package -DskipTests` |
-| 测试 | 无单测框架（UI 靠浏览器实测） | `CI=true pnpm test`（12 套 62 用例）；`pnpm run e2e:{auth,admin,core}` | `mvn test`（`BangumiClientTest` 联网） |
+| 测试 | 无单测框架（UI 靠浏览器实测） | `CI=true pnpm test`（13 套 65 用例）；`pnpm run e2e:{auth,admin,core}` | `mvn test`（`BangumiClientTest` 联网） |
 
 > 环境变量清单分别见 [`../server/README.md`](../server/README.md)、[`../../anime-ai/README.md`](../../anime-ai/README.md) 与 [`DEPLOYMENT.md`](./DEPLOYMENT.md) §6。
 > 提交规范与验证流程见 [`COGNITION_SYNC.md`](./COGNITION_SYNC.md) §8–§9 及 [`../skills/ship-code/SKILL.md`](../skills/ship-code/SKILL.md)（注意 commitlint 禁止 `🔀merge` 且 `subject` 不得以大写词开头）。
@@ -41,7 +41,7 @@
 - **播放与聊天**：流媒体 Range 代理、BT 磁力边下边播（qBittorrent）、mkv/HEVC 走 HLS 分片按需转码、内嵌字幕 ASS→VTT（双语合并、字号四档 `60/80/100/120%`）；聊天支持微信式内嵌图片与语音气泡（本地磁盘 + TTL 清理）。
 - **AI 助手**：`/ai` 对话与全局悬浮球 `AiFab`（SSE）、5 个工具（Bangumi + Qdrant `hybrid` RAG + TMDB 分集）、推荐卡片「一起看 / +想看」、用户追番口味标签注入、每日配额、fail-open 话题守卫。
 - **管理端与埋点**：统一 `track_event` 事件流（`v-track` + 后端 `ai.chat`）；`/admin` 五大 Tab（数据看板 / 用户管理 / AI 会话审阅 / 埋点明细与 CSV 导出 / 系统状态与配置白名单热改）；`GET /api/health` + `GET /api/admin/system/health` + 巡检脚本 `scripts/ops/health-check.mjs`。
-- **工程门禁**：`schema.sql` 共 **15 张表**可空库幂等建表；后端 12 套 62 个 Jest 单元测试 + 3 套真实 MySQL E2E（`e2e:auth` 36 / `e2e:admin` 60 / `e2e:core` 20）全部接入 CI 门禁。
+- **工程门禁**：`schema.sql` 共 **15 张表**可空库幂等建表；后端 13 套 65 个 Jest 单元测试 + 3 套真实 MySQL E2E（`e2e:auth` 39 / `e2e:admin` 60 / `e2e:core` 20）全部接入 CI 门禁。
 
 ### 待办 / 待触发
 
@@ -85,6 +85,7 @@
 
 ### 2026-12-01 · 首屏自动游客账号 + 去除注册 + 宽松凭证校验
 - **免改表短 ID 与游客标记**：`User` 实体将 `@PrimaryGeneratedColumn('uuid')` 改为 `@PrimaryColumn({ length: 36 })`，新游客生成 8 位去混淆短码 `user_id` 与 `用户_xxxxxx` 用户名/昵称（碰撞自动重试），空密码落库并经 `@Expose() get has_password()` / 管理后台显式白名单映射 `has_password`，既兼容老用户 36 位 UUID 与已有账号，又避免生产停掉 `synchronize` 时做线上 DDL 迁移。
+- **废弃游客即时清理**：新增 `POST /api/auth/guest/discard`（JWT + 仅限空密码且非 `root` 的双护栏），前端在未设密游客「切换账号」或「退出登录」时先同步级联清理该废弃游客再切入目标账号或重分配新游客，避免管理后台残留大量无效游客。
 - **前端初始化与切号联动坑**：① `AppForm.vue` 仅初始化拷贝 `modelValue`，个人中心「修改信息」改用原生 `<el-form>` 并 watch `userInfo.user_id`；② `AppHeader.vue` 与 `App.vue` 监听 `loginPromptSeq` 时取消 `!isLogin.value` 限制，否则已登录游客点击「切换账号」无法弹窗；③ `useUserAnimeStore` / `Ai.vue` / `AiFab.vue` / `Home.vue` 额外监听 `user_id` 变化，避免切换账号或退出重分配游客时残留上一个人的会话/追番缓存。
 
 ### 2026-12-01 · 详情页 Bangumi `/v0/episodes` 502 + 热门推荐 304 与空状态修复

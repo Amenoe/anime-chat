@@ -80,7 +80,7 @@ const main = async () => {
   });
   check('未设密码游客不可用密码登录', guestPwdLogin.status === 400, `实际 ${guestPwdLogin.status}`);
 
-  // 2. 第二个游客测试用户名重复校验后立即清理
+  // 2. 第二个游客测试用户名重复校验 + POST /auth/guest/discard 立即销毁
   const g2 = await call('POST', '/auth/guest');
   const uid2 = g2.data?.user_id;
   const tok2 = g2.data?.accessToken;
@@ -90,7 +90,10 @@ const main = async () => {
   });
   check('修改为已存在的用户名被拒 400', dupUpd.status === 400, `实际 ${dupUpd.status}`);
   if (uid2 && tok2) {
-    await call('DELETE', `/user/${uid2}`, { token: tok2 });
+    const disc = await call('POST', '/auth/guest/discard', { token: tok2 });
+    check('游客调用 /auth/guest/discard 返回 discarded=true', disc.status === 200 && disc.data?.discarded === true, JSON.stringify(disc.json));
+    const afterDisc = await call('GET', `/user/${uid2}`, { token: tok2 });
+    check('销毁后旧游客 accessToken 立即失效 401', afterDisc.status === 401, `实际 ${afterDisc.status}`);
   }
 
   // 3. 修改用户名（中文）与宽松密码（纯数字 1234）
@@ -186,7 +189,11 @@ const main = async () => {
   });
   check('新密码可登录', !!relogin.data?.refreshToken);
 
-  // 12. 删号清理（后端应同时作废其 refreshToken）
+  // 12. 已设密账号调用 discard 应被安全护栏拒绝，之后再通过 DELETE 删号清理
+  const safeDisc = await call('POST', '/auth/guest/discard', {
+    token: relogin.data.accessToken,
+  });
+  check('已设密账号调用 /auth/guest/discard 被拒且不删号', safeDisc.status === 200 && safeDisc.data?.discarded === false, JSON.stringify(safeDisc.json));
   const cleanup = await call('DELETE', `/user/${uid}`, {
     token: relogin.data.accessToken,
   });

@@ -1,5 +1,6 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { AccountCleanupService } from 'src/account/account-cleanup.service';
 import { jwtConfig } from 'src/core/config/config';
 import { User } from 'src/user/entities/user.entity';
 import { UserService } from 'src/user/user.service';
@@ -35,6 +36,7 @@ export class AuthService {
     private jwtService: JwtService,
     private userService: UserService,
     private refreshTokenService: RefreshTokenService,
+    private accountCleanup: AccountCleanupService,
   ) {}
 
   /**
@@ -120,6 +122,20 @@ export class AuthService {
     }
     await this.refreshTokenService.revoke(refreshToken);
     return { revoked: true };
+  }
+
+  /**
+   * 销毁未设密游客账号（切号/退出时立即清理，避免遗留废弃游客记录）。
+   *
+   * 安全双护栏：已设置密码的账号或 root 管理员绝不允许由此路径删除。
+   */
+  async discardGuest(user: User): Promise<{ discarded: boolean }> {
+    if (!user || user.password || user.role === 'root') {
+      return { discarded: false };
+    }
+    await this.accountCleanup.purge(user.user_id);
+    await this.refreshTokenService.revokeAllForUser(user.user_id);
+    return { discarded: true };
   }
 
   /** 改密等敏感操作后调用：踢掉该用户所有登录设备 */
