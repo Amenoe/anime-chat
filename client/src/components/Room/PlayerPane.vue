@@ -116,6 +116,7 @@
 
     <!-- 房主搜源抽屉 -->
     <SourceDrawer
+      v-if="isHost"
       v-model="sourceDrawerVisible"
       :rows="searchRows"
       :searching="sourceSearching"
@@ -134,6 +135,7 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '@/utils/notify'
 import { useRoomStore } from '@/stores/modules/room'
 import { useHomeStore } from '@/stores/modules/home'
 import { useUserAnimeStore } from '@/stores/modules/userAnime'
@@ -177,7 +179,7 @@ async function onCollectCommand(cmd: string) {
     if (cmd === 'cancel') {
       await userAnimeStore.cancel(aid)
       track('room.collect.change', { id: aid, status: 'cancel' })
-      ElNotification({ type: 'success', title: '已取消追番' })
+      notify({ type: 'success', title: '已取消追番' })
       return
     }
     const status = cmd as UserAnimeStatus
@@ -192,7 +194,7 @@ async function onCollectCommand(cmd: string) {
       watched_episode: currentEpisodeSort.value || 0,
     })
     track('room.collect.change', { id: aid, status })
-    ElNotification({ type: 'success', title: `已标记为${userAnimeStore.labelOf(status)}` })
+    notify({ type: 'success', title: `已标记为${userAnimeStore.labelOf(status)}` })
   } finally {
     collectSaving.value = false
   }
@@ -366,6 +368,7 @@ const isWaitingDownload = computed(() => {
 })
 
 const canForceEarlyPlay = computed(() => {
+  if (!isHost.value) return false
   const s = session.value
   if (!s || !isWaitingDownload.value || !s.fileName) return false
   return s.status === 'playable' || progressPercent.value >= 3
@@ -399,6 +402,7 @@ function onRemuxFailed() {
 }
 
 function onForceEarlyPlay() {
+  if (!isHost.value) return
   forceStreamWhileDownloading.value = true
   if (session.value && canMountPlayer(session.value)) {
     waitingMeta.value = false
@@ -518,10 +522,12 @@ watch(
 )
 
 function onSelectCandidate(c: PlayCandidate) {
+  if (!isHost.value) return
   void sourceSearch.selectCandidate(c)
 }
 
 function onCustomSearch(keyword: string) {
+  if (!isHost.value) return
   retrySearch(keyword)
 }
 

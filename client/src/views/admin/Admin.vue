@@ -782,6 +782,7 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '@/utils/notify'
 import AppChart from '@/components/Chart/AppChart.vue'
 import {
   deleteAdminUser,
@@ -830,7 +831,7 @@ import type { EChartsOption } from '@/utils/echarts'
 import { PASSWORD_HINT, passwordRule } from '@/utils/password'
 import { track } from '@/utils/track'
 import { Download, QuestionFilled, Refresh, Search } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 
 const loginStore = useLoginStore()
@@ -1739,7 +1740,7 @@ async function submitResetPassword() {
         })
         ElMessage.success('密码已重置')
       } catch {
-        ElNotification({
+        notify({
           type: 'warning',
           title: '请重新登录',
           message: '密码已重置，请使用新密码重新登录',

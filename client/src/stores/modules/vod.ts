@@ -1,3 +1,4 @@
+import { notify } from '@/utils/notify'
 import { defineStore } from 'pinia'
 import { io, type Socket } from 'socket.io-client'
 import { useLoginStore } from './login'
@@ -276,16 +277,16 @@ export const useVodStore = defineStore('vod', () => {
     const content = text.trim()
     if (!content) return false
     if (!socket?.connected) {
-      ElNotification({ type: 'error', title: '未连接房间服务器' })
+      notify({ type: 'error', title: '未连接房间服务器' })
       return false
     }
     if (!group.value?.group_id) {
-      ElNotification({ type: 'error', title: '尚未进入点播室' })
+      notify({ type: 'error', title: '尚未进入点播室' })
       return false
     }
     const user = loginStore.userInfo
     if (!user?.user_id) {
-      ElNotification({ type: 'error', title: '请先登录' })
+      notify({ type: 'error', title: '请先登录' })
       return false
     }
 

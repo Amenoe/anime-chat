@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -196,6 +197,7 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
    * - 若是剧集播放页（Animeko 搜源产出）→ 再 resolve 真实视频地址
    */
   async createFromStream(userId: string, dto: StreamPlaybackDto) {
+    await this.assertRoomHost(dto.groupId, userId);
     let url = (dto.streamUrl || '').trim();
     if (!/^https?:\/\//i.test(url)) {
       throw new BadRequestException('streamUrl 须为 http(s) 地址');
@@ -264,6 +266,7 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
    * 以前这里要同步等到文件列表（最长 30s），失败就 400，表现就是「还没下载就说不能播」。
    */
   async create(userId: string, dto: CreatePlaybackDto) {
+    await this.assertRoomHost(dto.groupId, userId);
     const uri = (dto.uri || '').trim();
     if (!uri.startsWith('magnet:') && !/^https?:\/\//i.test(uri)) {
       throw new BadRequestException('uri 须为 magnet: 或 http(s) 种子/直链');
@@ -586,9 +589,18 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
 
     // 若片头未缓存且当前没有占满并发槽，拿到 playlist 即启动连续转码预热，减少首片等待
     const segDir = this.transcoder.segmentDir(cacheKey, quality);
+    const hasEarlyTranscode =
+      this.isFilePath(join(segDir, '0.ts')) || this.activeJobs.has(segDir);
     if (
-      !this.isFilePath(join(segDir, '0.ts')) &&
-      !this.activeJobs.has(segDir) &&
+      session.group_id &&
+      session.status !== 'ready' &&
+      !hasEarlyTranscode &&
+      !(await this.isRoomHost(session.group_id, userId))
+    ) {
+      throw new ForbiddenException('下载完成后自动开播，仅房主可提前转码播放');
+    }
+    if (
+      !hasEarlyTranscode &&
       this.activeJobs.size < Math.max(1, transcodeConfig.concurrency)
     ) {
       this.startContinuousJob(session, probed, cacheKey, quality, 0);
@@ -1583,6 +1595,29 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
         url,
       )
     );
+  }
+
+  /** 房间内仅房主可创建绑定该房间的播放会话 */
+  private async assertRoomHost(
+    groupId: string | undefined,
+    userId: string,
+  ): Promise<void> {
+    if (!groupId) return;
+    const group = await this.groupRepo.findOne({
+      where: { group_id: groupId },
+    });
+    if (!group) throw new NotFoundException('房间不存在');
+    if (group.host_user_id !== userId) {
+      throw new ForbiddenException('只有房主可以为房间选择播放源');
+    }
+  }
+
+  private async isRoomHost(groupId: string, userId: string): Promise<boolean> {
+    if (!groupId) return false;
+    const group = await this.groupRepo.findOne({
+      where: { group_id: groupId },
+    });
+    return Boolean(group && group.host_user_id === userId);
   }
 
   private async findOwned(id: string, userId: string) {

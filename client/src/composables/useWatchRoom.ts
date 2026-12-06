@@ -1,3 +1,4 @@
+import { notify } from '@/utils/notify'
 import { createRoom, listRooms, type RoomGroup } from '@/api/room'
 import { appConfirm } from '@/composables/useConfirm'
 import { useLoginStore } from '@/stores/modules/login'
@@ -31,7 +32,7 @@ export function useWatchRoom() {
   ): Promise<EnterOrCreateRoomResult | null> {
     if (!loginStore.token) {
       loginStore.requestLogin()
-      ElNotification({ type: 'error', message: '您还没有登录' })
+      notify({ type: 'error', message: '您还没有登录' })
       return null
     }
     if (roomLoading.value) return null
@@ -79,7 +80,7 @@ export function useWatchRoom() {
       await router.push(`/room/${room.season_id}`)
       return { mode: 'create', room }
     } catch (err: any) {
-      ElNotification({
+      notify({
         type: 'error',
         title: '进入放映室失败',
         message: err?.message || '请稍后重试',

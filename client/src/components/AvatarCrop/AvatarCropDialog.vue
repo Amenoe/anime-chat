@@ -38,6 +38,7 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '@/utils/notify'
 type Corner = 'nw' | 'ne' | 'sw' | 'se'
 
 const props = defineProps<{
@@ -248,7 +249,7 @@ async function confirm() {
       canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92),
     )
     if (!blob) {
-      ElNotification({ type: 'error', title: '裁剪失败' })
+      notify({ type: 'error', title: '裁剪失败' })
       return
     }
     const file = new File([blob], `avatar-${Date.now()}.jpg`, { type: 'image/jpeg' })

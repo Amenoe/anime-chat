@@ -36,6 +36,7 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '@/utils/notify'
 import { useLoginStore } from '@/stores/modules/login'
 import { createVodRoom } from '@/api/room'
 
@@ -59,7 +60,7 @@ async function create() {
     roomName.value = ''
     router.push(`/vod/${room.season_id}`)
   } catch (e: any) {
-    ElNotification({
+    notify({
       type: 'error',
       title: '创建失败',
       message: e?.message || '请稍后重试',
@@ -82,7 +83,7 @@ function join() {
   if (!isLogin.value) return
   const seasonId = parseSeasonId(joinInput.value)
   if (!seasonId) {
-    ElNotification({
+    notify({
       type: 'warning',
       title: '房间号无效',
       message: '粘贴房主给你的邀请链接，或输入房间号',

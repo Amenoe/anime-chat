@@ -46,6 +46,7 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '@/utils/notify'
 import { useLoginStore } from '@/stores/modules/login'
 import { appConfirm } from '@/composables/useConfirm'
 import type { FormInstance } from 'element-plus'
@@ -103,7 +104,7 @@ const loginClick = () => {
         await loginStore.loginAction(payload)
       }
       dialogVisible.value = false
-      ElNotification({
+      notify({
         type: 'success',
         title: switching ? '切换账号成功' : '登录成功',
       })

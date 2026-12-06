@@ -32,6 +32,7 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '@/utils/notify'
 import { useVodStore } from '@/stores/modules/vod'
 import { useLoginStore } from '@/stores/modules/login'
 import VodPlayer from '@/components/Vod/VodPlayer.vue'
@@ -53,10 +54,10 @@ async function copyInvite() {
   const seasonId = String(route.params.seasonId || '')
   const url = shareUrlOf(router, { name: 'VodRoom', params: { seasonId } })
   if (await copyText(url)) {
-    ElNotification({ type: 'success', title: '已复制邀请链接' })
+    notify({ type: 'success', title: '已复制邀请链接' })
     return
   }
-  ElNotification({
+  notify({
     type: 'error',
     title: '复制失败',
     message: '浏览器未允许访问剪贴板，请手动复制地址栏链接',
@@ -78,7 +79,7 @@ onMounted(async () => {
   }
   if (!loginStore.token) {
     loginStore.requestLogin(route.fullPath)
-    ElNotification({
+    notify({
       type: 'info',
       title: '请先登录',
       message: '登录成功后将自动回到该点播室',
@@ -89,7 +90,7 @@ onMounted(async () => {
   try {
     await vodStore.joinRoom(seasonId)
   } catch (e: any) {
-    ElNotification({
+    notify({
       type: 'error',
       title: '进入点播室失败',
       message: e?.message || '房间可能已解散',
@@ -103,7 +104,7 @@ watch(
   () => vodStore.roomDestroyed,
   (destroyed) => {
     if (!destroyed) return
-    ElNotification({ type: 'warning', title: '房间已解散', message: '房主离开了点播室' })
+    notify({ type: 'warning', title: '房间已解散', message: '房主离开了点播室' })
     router.replace('/vod')
   },
 )

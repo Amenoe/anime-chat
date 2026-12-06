@@ -119,6 +119,7 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '@/utils/notify'
 import {
   buildHlsPlaylistUrl,
   buildPlaybackStreamUrl,
@@ -218,6 +219,7 @@ const isWaitingDownload = computed(() => {
 })
 
 const canForceEarlyPlay = computed(() => {
+  if (!isHost.value) return false
   const s = session.value
   if (!s || !isWaitingDownload.value || !s.fileName) return false
   return s.status === 'playable' || progressPercent.value >= 3
@@ -251,6 +253,7 @@ function onRemuxFailed() {
 }
 
 function onForceEarlyPlay() {
+  if (!isHost.value) return
   forceStreamWhileDownloading.value = true
   if (session.value && canMountPlayer(session.value)) {
     waitingMeta.value = false
@@ -379,7 +382,7 @@ function isStreamUri(uri: string) {
 }
 
 async function beginSession(kind: 'bt' | 'stream', uri: string, titleText?: string) {
-  if (creating.value) return
+  if (!isHost.value || creating.value) return
   creating.value = true
   candidates.value = []
   try {
@@ -402,7 +405,7 @@ async function beginSession(kind: 'bt' | 'stream', uri: string, titleText?: stri
     await refreshById(s.id)
   } catch (e: any) {
     waitingMeta.value = false
-    ElNotification({
+    notify({
       type: 'error',
       title: '创建播放失败',
       message: e?.message || '请稍后重试',
@@ -433,19 +436,22 @@ async function refreshById(id: string) {
 }
 
 function playManual() {
+  if (!isHost.value) return
   const uri = manualUri.value.trim()
   if (!uri) return
   void beginSession(isStreamUri(uri) ? 'stream' : 'bt', uri)
 }
 
 function playCandidate(c: PlayCandidate) {
+  if (!isHost.value) return
   void beginSession(c.kind === 'stream' ? 'stream' : 'bt', c.uri, c.title)
 }
 
 async function search() {
+  if (!isHost.value) return
   const kw = keyword.value.trim()
   if (!kw) {
-    ElNotification({ type: 'warning', title: '请输入要搜索的番剧名或关键词' })
+    notify({ type: 'warning', title: '请输入要搜索的番剧名或关键词' })
     return
   }
   const token = ++searchToken
@@ -455,7 +461,7 @@ async function search() {
     if (token !== searchToken) return
     candidates.value = hits || []
     if (!candidates.value.length) {
-      ElNotification({
+      notify({
         type: 'info',
         title: '没有搜到资源',
         message: '确认「个人中心 → 数据源」里有启用的站点，或换个关键词',
@@ -463,7 +469,7 @@ async function search() {
     }
   } catch (e: any) {
     if (token !== searchToken) return
-    ElNotification({
+    notify({
       type: 'error',
       title: '搜源失败',
       message: e?.message || '请稍后重试',

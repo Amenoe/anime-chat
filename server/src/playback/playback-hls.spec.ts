@@ -1,4 +1,7 @@
-import { ServiceUnavailableException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { spawnSync } from 'child_process';
 import {
   existsSync,
@@ -298,7 +301,16 @@ describe('HLS direct remux, continuous transcode & LRU cache', () => {
         transcoder as any,
       );
 
-      return { svc, session, sessionRepo, qb, transcoder, probed };
+      return {
+        svc,
+        session,
+        sessionRepo,
+        groupRepo,
+        groupUserMapRepo,
+        qb,
+        transcoder,
+        probed,
+      };
     }
 
     it('serves fMP4 remux playlist with rewritten init.mp4 and m4s URLs and shares cache by hash', async () => {
@@ -454,6 +466,45 @@ describe('HLS direct remux, continuous transcode & LRU cache', () => {
       expect(svc.computeBatchCount(dlSession as any, 120, 6, 20, '720p')).toBe(
         3,
       );
+    });
+
+    it('blocks non-host viewers from creating room playback sessions or starting early transcode', async () => {
+      const { svc, session, groupRepo, groupUserMapRepo } = createService({
+        session: {
+          user_id: 'host-1',
+          group_id: 'group-1',
+          status: 'downloading',
+        },
+      });
+      groupRepo.findOne.mockResolvedValue({
+        group_id: 'group-1',
+        host_user_id: 'host-1',
+      });
+      groupUserMapRepo.findOne.mockResolvedValue({
+        group_id: 'group-1',
+        user_id: 'viewer-1',
+      });
+
+      // 观众无权为房间创建流媒体或 BT 播放会话
+      await expect(
+        svc.createFromStream('viewer-1', {
+          streamUrl: 'https://example.com/a.m3u8',
+          groupId: 'group-1',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        svc.create('viewer-1', {
+          uri: 'magnet:?xt=urn:btih:abc123',
+          groupId: 'group-1',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      // 房间 BT 下载未完成且房主未触发提前转码时，观众不能抢先触发转码 HLS
+      expect(session.status).toBe('downloading');
+      await expect(
+        svc.getHlsPlaylist('sess-1', 'viewer-1', 'tok', '720p'),
+      ).rejects.toThrow(ForbiddenException);
+      svc.onModuleDestroy();
     });
   });
 });
