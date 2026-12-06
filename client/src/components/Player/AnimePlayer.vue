@@ -129,11 +129,13 @@ watch(subScale, (v) => {
   localStorage.setItem(SUB_SIZE_KEY, String(v))
   applyCueStyle()
 })
-/** 自动重试：第几次、重试后要回跳到的进度、定时器 */
+/** 自动重试：第几次、重试后要回跳到的进度、定时器（指数退避，避免重试风暴） */
 let retryCount = 0
 let pendingSeek = 0
 let retryTimer: ReturnType<typeof setTimeout> | null = null
-const MAX_RETRY = 60
+const MAX_RETRY = 12
+// 禁用 Artplayer 内部连续 5 次 1s 无退避重连，统一由下方 video:error 做指数退避重试
+Artplayer.RECONNECT_TIME_MAX = 0
 /** 同会话清晰度无缝切换：记住切前播放态，并短暂抑制内部 seek/pause 广播给房间成员 */
 let resumePlayAfterSwitch = false
 let suppressSyncEmit = false
@@ -585,6 +587,11 @@ function createPlayer(url: string) {
     }
   })
 
+  player.on('video:playing', () => {
+    retryCount = 0
+    hint.value = ''
+  })
+
   player.on('video:timeupdate', () => {
     if (!player) return
     ensureSubtitleMode()
@@ -652,27 +659,29 @@ function createPlayer(url: string) {
   // 字幕：把 <track> 挂到播放器自己的 video 上（换源重建播放器后会再挂一次）
   attachSubtitles()
 
-  player.on('error', () => {
+  // 监听原生 video:error（已关闭 Artplayer 内置 5 连重连），单次错误按指数退避重建，防止重试风暴
+  player.on('video:error', () => {
     emit('error')
     if (!props.autoRetry || !props.url) {
       hint.value = '播放失败：请更换数据源重试'
       return
     }
+    if (retryTimer) return
     if (retryCount >= MAX_RETRY) {
       hint.value = '长时间缓冲不足，请换源或等下载完成'
       return
     }
     retryCount += 1
     pendingSeek = Math.max(pendingSeek, player?.currentTime || 0)
-    hint.value = `缓冲中，正在重试（${retryCount}/${MAX_RETRY}）…`
-    if (retryTimer) clearTimeout(retryTimer)
+    const delayMs = Math.min(8000, Math.round(2000 * Math.pow(1.5, retryCount - 1)))
+    hint.value = `缓冲中，${(delayMs / 1000).toFixed(0)}s 后重试（${retryCount}/${MAX_RETRY}）…`
     retryTimer = setTimeout(() => {
       retryTimer = null
       const base = props.url
       if (!base) return
       const sep = base.includes('?') ? '&' : '?'
       createPlayer(`${base}${sep}_r=${retryCount}`)
-    }, 2000)
+    }, delayMs)
   })
 }
 

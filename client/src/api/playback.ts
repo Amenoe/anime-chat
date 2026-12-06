@@ -31,10 +31,12 @@ export type PlaybackSessionView = {
   episodeSort: number | null
   playUrl: string | null
   playMode: 'progressive' | 'stream' | 'hls'
-  /** true = mkv/HEVC 等，需要服务端 ffmpeg 转封装后再播 */
+  /** true = 走服务端 HLS 通道（mkv/HEVC 转码或已下完 BT 零转码 fMP4 直出） */
   remuxRequired?: boolean
   /** true = 文件已下完且后端支持无损 fMP4 直出（前端结合 MediaSource 探测是否启用） */
   directRemuxSupported?: boolean
+  /** true = 下载中的 MP4 索引（moov）位于文件末尾，边下边播无法起播，建议等下载完成 */
+  mp4MoovAtTail?: boolean
   /** 片源视频编码信息（用于前端精确探测是否支持 HEVC/H.264 零转码直出） */
   videoCodec?: string
   videoProfile?: string
