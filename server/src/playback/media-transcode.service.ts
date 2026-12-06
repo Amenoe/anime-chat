@@ -6,10 +6,13 @@ import {
 } from '@nestjs/common';
 import { spawn, spawnSync } from 'child_process';
 import {
+  closeSync,
   createReadStream,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -135,6 +138,52 @@ export class MediaTranscodeService {
   supportsDirectRemux(probed?: ProbedMedia | null): boolean {
     if (!probed?.videoCodec) return false;
     return DIRECT_REMUX_VIDEO_CODEC.test(probed.videoCodec);
+  }
+
+  /**
+   * 极速扫描 MP4 顶层 box 顺序，判断 `moov` 索引是否在片尾（非 faststart）：
+   * - 仅读顶层 box 头（每次 16 字节，最多 32 个 box，耗时 <0.5ms）；
+   * - `moov` 先于 `mdat` 返回 `'head'`，`mdat` 先于 `moov` 返回 `'tail'`（下载未完成前浏览器无法边下边播）。
+   */
+  inspectMp4MoovPosition(filePath: string): 'head' | 'tail' | 'unknown' {
+    if (!filePath || !/\.(mp4|m4v)$/i.test(filePath)) return 'unknown';
+    let fd: number | null = null;
+    try {
+      const st = statSync(filePath);
+      if (!st.isFile() || st.size < 16) return 'unknown';
+      fd = openSync(filePath, 'r');
+      const hdr = Buffer.alloc(16);
+      let pos = 0;
+      let sawFtyp = false;
+      for (let i = 0; i < 32 && pos + 8 <= st.size; i++) {
+        const read = readSync(fd, hdr, 0, Math.min(16, st.size - pos), pos);
+        if (read < 8) break;
+        let boxSize = hdr.readUInt32BE(0);
+        const boxType = hdr.toString('ascii', 4, 8);
+        if (boxSize === 1) {
+          if (read < 16) break;
+          boxSize = Number(hdr.readBigUInt64BE(8));
+        } else if (boxSize === 0) {
+          boxSize = st.size - pos;
+        }
+        if (!Number.isFinite(boxSize) || boxSize < 8) break;
+        if (boxType === 'ftyp') sawFtyp = true;
+        if (boxType === 'moov') return 'head';
+        if (boxType === 'mdat') return sawFtyp ? 'tail' : 'unknown';
+        pos += boxSize;
+      }
+      return 'unknown';
+    } catch {
+      return 'unknown';
+    } finally {
+      if (fd !== null) {
+        try {
+          closeSync(fd);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
   }
 
   /**

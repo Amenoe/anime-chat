@@ -25,10 +25,15 @@
       <p class="player-pane__dl-title">{{ session?.fileName || '正在获取种子信息…' }}</p>
       <el-progress class="player-pane__dl-bar" :percentage="progressPercent" :stroke-width="8" />
       <p class="player-pane__dl-meta">
-        {{ statusLabel }} · {{ progressText }} · 下载完成后自动启用原画直出起播
+        {{ statusLabel }} · {{ progressText }} ·
+        {{
+          session?.mp4MoovAtTail
+            ? '该 MP4 索引在片尾，下载完成后自动原画直出秒播'
+            : '下载完成后自动启用原画直出起播'
+        }}
       </p>
       <el-button v-if="canForceEarlyPlay" size="small" plain @click="onForceEarlyPlay">
-        不等待，提前边下边播（转码）
+        {{ session?.remuxRequired ? '不等待，提前边下边播（转码）' : '不等待，提前边下边播' }}
       </el-button>
     </div>
     <div v-else class="player-pane__placeholder">{{ placeholderText }}</div>
@@ -93,7 +98,9 @@
       </div>
       <div v-if="session" class="player-pane__status-line">
         <span class="player-pane__tag">{{ statusLabel }}</span>
-        <span v-if="session.remuxRequired" class="player-pane__tag">转封装</span>
+        <span v-if="session.remuxRequired" class="player-pane__tag">{{
+          session.directRemuxSupported ? '原画直出' : '转封装'
+        }}</span>
         <span v-if="!isStreamSession" class="player-pane__meta-text">{{ progressText }}</span>
         <span v-if="session.fileName" class="player-pane__file" :title="session.fileName">
           {{ session.fileName }}
@@ -370,7 +377,7 @@ const isWaitingDownload = computed(() => {
 const canForceEarlyPlay = computed(() => {
   if (!isHost.value) return false
   const s = session.value
-  if (!s || !isWaitingDownload.value || !s.fileName) return false
+  if (!s || !isWaitingDownload.value || !s.fileName || s.mp4MoovAtTail) return false
   return s.status === 'playable' || progressPercent.value >= 3
 })
 
@@ -444,7 +451,7 @@ async function refreshSession(): Promise<string | null> {
 function startPoll(id?: string) {
   stopPoll()
   if (id) pollSessionId = id
-  pollTimer = setInterval(refreshSession, 2500)
+  pollTimer = setInterval(refreshSession, 3000)
 }
 
 watch(

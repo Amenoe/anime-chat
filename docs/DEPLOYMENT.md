@@ -221,7 +221,7 @@ curl -fsS http://127.0.0.1:3000/api/health   # 预期 200，status: "ok", databa
 线上真实配置（宝塔站点、HTTPS 证书、`/api/` 关闭缓冲、`/socket.io/` Upgrade、`/api/bgm*` 转发至 Cloudflare Worker `bgmapi.rainmory.xyz`）已版本化在仓库中，**直接参照 [`../scripts/deploy/README.md`](../scripts/deploy/README.md)**（`scripts/deploy/nginx/anime-chat.conf`、`anime-chat-locations.inc`、`bangumi-proxy/_worker.js`）：
 
 - 宝塔下共享 location 片段**必须使用 `.inc` 后缀**（`.conf` 会被主配置 `include *.conf` 当顶层文件加载而报错）。
-- `/api/` 必须配置 `proxy_buffering off; proxy_request_buffering off; proxy_read_timeout 300s;`（SSE 与视频流必需）。
+- `/api/` **必须显式配置 `proxy_cache off;`** + `proxy_buffering off; proxy_request_buffering off; proxy_read_timeout 300s;`：宝塔全局 `/www/server/nginx/conf/proxy.conf` 默认含 `proxy_cache cache_one;`，若未在 `/api/` 显式关闭，Nginx 会剥离客户端 `Range` 头导致 `/api/playback/sessions/:id/stream` 退化为全量 `200 OK`（非 `faststart` MP4 黑屏 + 流量放大数倍）。
 - `/socket.io/` 必须配置 `Upgrade` / `Connection "upgrade"` 与长超时（3600s）。
 
 ---

@@ -67,6 +67,8 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
   private probeCache = new Map<string, ProbedMedia | null>();
   /** 探测失败后的冷却时间（避免对半截文件反复跑 ffprobe） */
   private probeRetryAt = new Map<string, number>();
+  /** MP4 moov 原子位置缓存（head / tail），避免轮询重复读盘 */
+  private mp4MoovCache = new Map<string, 'head' | 'tail'>();
   private hlsCleanupTimer: NodeJS.Timeout | null = null;
   /** 单分片兜底 / 字幕提取任务去重 */
   private segmentTasks = new Map<string, Promise<string>>();
@@ -79,8 +81,9 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
   private urgentQueue: Array<() => void> = [];
   /** 上次触发 LRU 缓存巡检的时间（节流，避免频繁扫描磁盘） */
   private lastCacheCleanupAt = 0;
-  /** 非 ready 会话在高频分片请求下的 refresh 节流 */
+  /** 非 ready 会话在高频轮询/分片请求下的 refresh 节流与并发去重 */
   private lastRefreshAt = new Map<string, number>();
+  private inflightRefresh = new Map<string, Promise<PlaybackSession>>();
 
   constructor(
     @InjectRepository(PlaybackSession)
@@ -378,7 +381,7 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
 
   async getSession(id: string, userId: string) {
     const session = await this.findOwned(id, userId);
-    await this.refreshOne(session);
+    await this.refreshThrottled(session);
     let mode: 'progressive' | 'stream' | 'hls' = 'progressive';
     if (this.isStreamSession(session)) {
       mode = this.looksLikeHlsPlaylist(session.source_uri) ? 'hls' : 'stream';
@@ -413,9 +416,10 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     start: number;
     end: number;
     partial: boolean;
+    cacheControl?: string;
   }> {
     const session = await this.findOwned(id, userId);
-    await this.refreshOne(session);
+    await this.refreshThrottled(session);
 
     if (session.status === 'failed') {
       throw new BadRequestException(session.error_message || '播放失败');
@@ -451,6 +455,9 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
       start,
       end,
       partial,
+      // 已下载完成的本地媒体允许浏览器缓存已读字节，减少拖动回看时的重复拉流
+      cacheControl:
+        session.status === 'ready' ? 'private, max-age=3600' : 'no-store',
     };
   }
 
@@ -1206,9 +1213,15 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** 分片高频请求下的轻量 refresh：ready 且文件已存在直接跳过，下载中按 1.5s 节流 */
+  /** 非 ready 会话在高频轮询/分片请求下的轻量 refresh：ready 直接跳过，下载中 1.5s 节流 + 并发去重 */
   private async refreshThrottled(session: PlaybackSession) {
     if (session.status === 'ready' && this.isFilePath(session.local_path)) {
+      return session;
+    }
+    const inflight = this.inflightRefresh.get(session.id);
+    if (inflight) {
+      const latest = await inflight;
+      Object.assign(session, latest);
       return session;
     }
     const now = Date.now();
@@ -1217,7 +1230,13 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
       return session;
     }
     this.lastRefreshAt.set(session.id, now);
-    return this.refreshOne(session);
+    const task = this.refreshOne(session).finally(() => {
+      if (this.inflightRefresh.get(session.id) === task) {
+        this.inflightRefresh.delete(session.id);
+      }
+    });
+    this.inflightRefresh.set(session.id, task);
+    return task;
   }
 
   /** mkv / HEVC 等：把已下载部分转成 fMP4（不依赖 Range，不支持 seek） */
@@ -1339,13 +1358,16 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     const cached = this.probeCache.get(session.local_path);
     if (cached !== undefined && cached !== null) return cached;
     if (cached === null) {
-      // 上次探测失败：给文件一点时间再试，避免每次 Range 都跑 ffprobe
-      const retryAt = this.probeRetryAt.get(session.local_path) || 0;
-      if (Date.now() < retryAt) return null;
+      // 下载完成后立刻重探（非 faststart MP4 下载中途 moov 未到位会探测失败，下完即可成功）
+      if (session.status !== 'ready') {
+        const retryAt = this.probeRetryAt.get(session.local_path) || 0;
+        if (Date.now() < retryAt) return null;
+      }
     }
     const probed = this.transcoder.probe(session.local_path);
     if (probed) {
       this.probeCache.set(session.local_path, probed);
+      this.probeRetryAt.delete(session.local_path);
     } else {
       this.probeCache.set(session.local_path, null);
       this.probeRetryAt.set(session.local_path, Date.now() + 10_000);
@@ -1716,6 +1738,8 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
       // 下满但文件还没出现（预分配/路径映射问题）时别标 ready，否则前端会一直重试空文件
       if (session.local_path && existsSync(session.local_path)) {
         session.status = 'ready';
+        // 下完立即清除探测失败冷却，确保非 faststart MP4 切 ready 当次即可探出编码并走 fMP4 HLS 直出
+        this.probeRetryAt.delete(session.local_path);
         await this.sessionRepo.save(session);
         return session;
       }
@@ -1818,6 +1842,24 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     return 'application/octet-stream';
   }
 
+  private resolveMp4MoovAtTail(session: PlaybackSession): boolean {
+    if (
+      this.isStreamSession(session) ||
+      session.status === 'ready' ||
+      !session.local_path ||
+      !/\.(mp4|m4v)$/i.test(session.file_name || session.local_path)
+    ) {
+      return false;
+    }
+    const cached = this.mp4MoovCache.get(session.local_path);
+    if (cached) return cached === 'tail';
+    const pos = this.transcoder.inspectMp4MoovPosition(session.local_path);
+    if (pos === 'head' || pos === 'tail') {
+      this.mp4MoovCache.set(session.local_path, pos);
+    }
+    return pos === 'tail';
+  }
+
   private toView(
     session: PlaybackSession,
     playMode: 'progressive' | 'stream' | 'hls' = 'progressive',
@@ -1825,14 +1867,23 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     // 不再是「playable/ready 才给地址」：下载中也要给，前端先挂播放器、缓冲不足自动重试
     const playable = session.status !== 'failed';
     const probed = this.probeCache.get(session.local_path) ?? null;
-    const remuxRequired =
+    const baseRemuxRequired =
       !this.isStreamSession(session) &&
       (this.transcoder.needsRemux(session.file_name) ||
         this.transcoder.needsVideoTranscode(probed?.videoCodec));
+    // 已下载完成的 BT MP4（H.264/HEVC）在 ffmpeg 可用时也统一走 fMP4 HLS 零转码直出：
+    // 免疫非 faststart（moov 在片尾）、按 6s 分片控峰值带宽、并获得 720p/480p 降级切换能力
+    const readyDirectHls =
+      !this.isStreamSession(session) &&
+      session.status === 'ready' &&
+      this.transcoder.checkAvailable() &&
+      this.transcoder.supportsDirectRemux(probed);
+    const remuxRequired = baseRemuxRequired || readyDirectHls;
     const directRemuxSupported =
       remuxRequired &&
       session.status === 'ready' &&
       this.transcoder.supportsDirectRemux(probed);
+    const mp4MoovAtTail = this.resolveMp4MoovAtTail(session) || undefined;
     const transcodeQualities = remuxRequired
       ? this.transcoder.availableQualities(probed)
       : undefined;
@@ -1859,10 +1910,12 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
       episodeSort: session.episode_sort,
       playUrl: playable ? `/api/playback/sessions/${session.id}/stream` : null,
       playMode,
-      /** true = 服务端需要 ffmpeg 转封装/转码（mkv、HEVC 等），前端提示「转码播放」 */
+      /** true = 走服务端 HLS 通道（mkv/HEVC 转码或已下完 BT 零转码 fMP4 直出） */
       remuxRequired,
       /** true = 已下载完成且片源支持 fMP4 无损直出（前端再结合 MediaSource.isTypeSupported 决定是否启用） */
       directRemuxSupported,
+      /** true = 下载中的 MP4 索引（moov）位于文件末尾，边下边播无法起播，建议等下载完成 */
+      mp4MoovAtTail,
       /** 片源视频编码信息（供前端精确做 MediaSource.isTypeSupported 探测） */
       videoCodec: probed?.videoCodec || undefined,
       videoProfile: probed?.videoProfile || undefined,

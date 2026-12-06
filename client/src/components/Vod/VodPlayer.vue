@@ -85,10 +85,15 @@
         <p class="vod-player__dl-title">{{ session?.fileName || '正在获取种子信息…' }}</p>
         <el-progress class="vod-player__dl-bar" :percentage="progressPercent" :stroke-width="8" />
         <p class="vod-player__dl-meta">
-          {{ statusLabel }} · {{ progressText }} · 下载完成后自动启用原画直出起播
+          {{ statusLabel }} · {{ progressText }} ·
+          {{
+            session?.mp4MoovAtTail
+              ? '该 MP4 索引在片尾，下载完成后自动原画直出秒播'
+              : '下载完成后自动启用原画直出起播'
+          }}
         </p>
         <el-button v-if="canForceEarlyPlay" size="small" plain @click="onForceEarlyPlay">
-          不等待，提前边下边播（转码）
+          {{ session?.remuxRequired ? '不等待，提前边下边播（转码）' : '不等待，提前边下边播' }}
         </el-button>
       </div>
       <div v-else class="vod-player__placeholder">
@@ -101,7 +106,9 @@
 
     <div v-if="session" class="vod-player__status">
       <span class="tag">{{ statusLabel }}</span>
-      <span v-if="session.remuxRequired" class="mode">转封装</span>
+      <span v-if="session.remuxRequired" class="mode">{{
+        session.directRemuxSupported ? '原画直出' : '转封装'
+      }}</span>
       <span v-if="!isStreamSession" class="meta">{{ progressText }}</span>
       <span v-if="session.fileName" class="file" :title="session.fileName">{{
         session.fileName
@@ -221,7 +228,7 @@ const isWaitingDownload = computed(() => {
 const canForceEarlyPlay = computed(() => {
   if (!isHost.value) return false
   const s = session.value
-  if (!s || !isWaitingDownload.value || !s.fileName) return false
+  if (!s || !isWaitingDownload.value || !s.fileName || s.mp4MoovAtTail) return false
   return s.status === 'playable' || progressPercent.value >= 3
 })
 
@@ -290,7 +297,7 @@ async function refresh() {
 function startPoll(id?: string) {
   stopPoll()
   if (id) pollSessionId = id
-  pollTimer = setInterval(refresh, 2500)
+  pollTimer = setInterval(refresh, 3000)
 }
 
 /** 会话切换（房主换源 / 成员进房 / 成员收到 set_source）→ 重新加载 */
