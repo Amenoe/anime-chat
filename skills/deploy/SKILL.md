@@ -24,8 +24,11 @@ description: >
 ## 自动发布（默认）
 
 ```bash
-git push origin main      # .github/workflows/ci-cd.yml 自动构建 + 部署
+git push origin test      # 按需拉起测试环境（:8080 / anime-chat-server-test，默认 6h 自动停机）
+git push origin main      # .github/workflows/ci-cd.yml 自动构建 + 部署生产（成功后顺手停测试服）
 ```
+
+> 测试环境首次初始化（独立测试库 `anime_chat_test`、MinIO 桶、`server/.env.test`、8080 Nginx 与 systemd 限额模板）见 `docs/DEPLOYMENT.md` §12。
 
 流程：构建（前后端 + Jest 单测）→ `e2e` job（真实 MySQL 8.0 跑 `auth`/`admin`/`core` 三套 E2E）→ `scripts/deploy/deploy.sh` 打包 scp → `remote-deploy.sh` 备份 / 原子切换
 `dist` / 依赖变化才 install / 重启 / `GET /api/health` 失败自动回滚。备份在

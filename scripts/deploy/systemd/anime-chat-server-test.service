@@ -1,0 +1,27 @@
+# 测试环境后端 systemd 服务（按需拉起，勿执行 systemctl enable）
+# 服务器位置：/etc/systemd/system/anime-chat-server-test.service
+[Unit]
+Description=anime-chat test server (NestJS, on-demand)
+After=network.target mysql.service docker.service
+
+[Service]
+Type=simple
+User=anime
+WorkingDirectory=/www/wwwroot/anime-chat-test/server
+Environment=NODE_ENV=test
+Environment=TZ=Asia/Shanghai
+Environment=NODE_OPTIONS=--max-old-space-size=256
+ExecStart=/usr/local/bin/node dist/main.js
+Restart=on-failure
+RestartSec=3
+# 2C2G 单机资源围栏：低于生产优先级 + 硬限 CPU/内存，避免测试压垮生产
+Nice=10
+CPUQuota=50%
+MemoryHigh=256M
+MemoryMax=384M
+StandardOutput=append:/var/log/anime-chat/server-test.log
+StandardError=append:/var/log/anime-chat/server-test.err.log
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -9,6 +9,10 @@
 | --- | --- |
 | `nginx/anime-chat.conf` | `/www/server/panel/vhost/nginx/anime-chat.conf` |
 | `nginx/anime-chat-locations.inc` | `/www/server/panel/vhost/nginx/anime-chat-locations.inc` |
+| `nginx/anime-chat.test.conf` | `/www/server/panel/vhost/nginx/anime-chat.test.conf` |
+| `systemd/anime-chat-server-test.service` | `/etc/systemd/system/anime-chat-server-test.service` |
+
+- `anime-chat.test.conf`（8080 端口，反代 `127.0.0.1:3001`）文件名刻意排在 `anime-chat.conf` 之后，直接复用其 Bangumi 缓存区，并在测试服休眠时返回 503 JSON 提示；完整初始化步骤见 [`../../docs/DEPLOYMENT.md`](../../docs/DEPLOYMENT.md) §12。
 
 - `.inc` 后缀是刻意的：宝塔的 `include /www/server/panel/vhost/nginx/*.conf` 会把 `.conf`
   当站点配置加载，location 文件用 `.conf` 会报 `"location" directive is not allowed here`。
@@ -42,7 +46,7 @@ NODE_OPTIONS=--no-network-family-autoselection \
 
 ## 环境文件（不入库）
 
-- `server/.env.production`（NestJS）、`anime-ai/.env`、`/www/wwwroot/.deploy-secrets.env`
-  都只存在服务器，禁止提交。
-- `client/.env.production` **在仓库里**：只含公开 URL（API 前缀、反代路径），不含密钥，
-  且 CI 的前端构建依赖它，**不要删**。
+- `server/.env.production` / `server/.env.test`（NestJS）、`anime-ai/.env`、`/www/wwwroot/.deploy-secrets.env`
+  都只存在服务器，禁止提交（本地不要放 `server/.env.test`，避免干扰 Jest `NODE_ENV=test` 单测）。
+- `client/.env.production` 与 `client/.env.test` **在仓库里**：只含公开 URL 与站点标题，不含密钥，
+  CI 的前端构建分别依赖它们，**不要删**。
