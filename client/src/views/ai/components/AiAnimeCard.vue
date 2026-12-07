@@ -73,6 +73,7 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '@/utils/notify'
 import type { PropType } from 'vue'
 import { useRouter } from 'vue-router'
 import type { IAiAnimeCard } from '@/api/ai'
@@ -133,7 +134,7 @@ async function onWatchTogether() {
 function ensureLoggedIn(): boolean {
   if (!loginStore.token) {
     loginStore.requestLogin()
-    ElNotification({ type: 'error', message: '您还没有登录' })
+    notify({ type: 'error', message: '您还没有登录' })
     return false
   }
   return true
@@ -151,7 +152,7 @@ async function onQuickWish() {
       cover: props.card.cover || undefined,
     })
     track('ai.card.collect', { id: props.card.id, status: 'wish' })
-    ElNotification({ type: 'success', title: '已加入想看' })
+    notify({ type: 'success', title: '已加入想看' })
   } finally {
     collecting.value = false
   }
@@ -164,7 +165,7 @@ async function onCollectCommand(cmd: string) {
     if (cmd === 'cancel') {
       await userAnimeStore.cancel(props.card.id)
       track('ai.card.collect', { id: props.card.id, status: 'cancel' })
-      ElNotification({ type: 'success', title: '已取消追番' })
+      notify({ type: 'success', title: '已取消追番' })
       return
     }
     const status = cmd as UserAnimeStatus
@@ -176,7 +177,7 @@ async function onCollectCommand(cmd: string) {
       cover: props.card.cover || undefined,
     })
     track('ai.card.collect', { id: props.card.id, status })
-    ElNotification({ type: 'success', title: `已标记为${userAnimeStore.labelOf(status)}` })
+    notify({ type: 'success', title: `已标记为${userAnimeStore.labelOf(status)}` })
   } finally {
     collecting.value = false
   }

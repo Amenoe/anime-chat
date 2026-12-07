@@ -1,0 +1,61 @@
+/* 去重角标通知样式（配合 src/utils/notify.ts 使用） */
+.el-notification.app-notify--grouped {
+  overflow: visible !important;
+}
+
+.app-notify__badge {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  z-index: 2;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: #fff;
+  background: var(--el-color-info, #909399);
+  border: 2px solid var(--el-bg-color-overlay, #1e2330);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+  user-select: none;
+
+  &--error {
+    background: var(--el-color-danger, #f56c6c);
+  }
+
+  &--warning {
+    background: var(--el-color-warning, #e6a23c);
+  }
+
+  &--success {
+    background: var(--el-color-success, #67c23a);
+  }
+
+  &--info,
+  &--primary {
+    background: var(--el-color-primary, var(--primary-color, #68c6bd));
+  }
+
+  &--bump {
+    animation: app-notify-badge-bump 0.22s ease-out;
+  }
+}
+
+@keyframes app-notify-badge-bump {
+  0% {
+    transform: scale(0.85);
+  }
+  55% {
+    transform: scale(1.18);
+  }
+  100% {
+    transform: scale(1);
+  }
+}

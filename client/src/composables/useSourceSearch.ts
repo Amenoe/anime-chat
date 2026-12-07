@@ -1,3 +1,4 @@
+import { notify } from '@/utils/notify'
 import { useRoomStore } from '@/stores/modules/room'
 import { useHomeStore } from '@/stores/modules/home'
 import { useLoginStore } from '@/stores/modules/login'
@@ -379,7 +380,7 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
     })
     if (!keyword) {
       if (opts?.openDrawer) {
-        ElNotification({ type: 'warning', title: '番剧名称未知，无法搜源' })
+        notify({ type: 'warning', title: '番剧名称未知，无法搜源' })
       }
       return
     }
@@ -579,6 +580,7 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
   }
 
   function retrySearch(customKeyword?: string) {
+    if (!isHost.value) return
     stopAutoMode()
     autoStatus.value = ''
     autoPlayingUri.value = ''
@@ -587,6 +589,7 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
   }
 
   function openSearchDrawer() {
+    if (!isHost.value) return
     stopAutoMode()
     autoStatus.value = ''
     autoPlayingUri.value = ''
@@ -622,7 +625,7 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
     c: PlayCandidate,
     opts?: { fromAuto?: boolean },
   ): Promise<boolean> {
-    if (sourceCreating.value) return false
+    if (!isHost.value || sourceCreating.value) return false
     sourceCreating.value = true
     if (!opts?.fromAuto) {
       stopAutoMode()

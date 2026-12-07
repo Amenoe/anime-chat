@@ -1,4 +1,7 @@
-import { ServiceUnavailableException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { spawnSync } from 'child_process';
 import {
   existsSync,
@@ -275,6 +278,14 @@ describe('HLS direct remux, continuous transcode & LRU cache', () => {
           quality ? join(segRoot, cacheKey, quality) : join(segRoot, cacheKey),
         ),
         touchMediaCache: jest.fn(),
+        needsRemux: jest.fn((name: string) =>
+          /\.(mkv|avi|wmv|mov|flv|rmvb|m2ts|vob|ogm)$/i.test(name || ''),
+        ),
+        needsVideoTranscode: jest.fn(
+          (codec?: string) =>
+            !!codec && !/^(h264|vp8|vp9|av1|theora)$/i.test(codec),
+        ),
+        inspectMp4MoovPosition: jest.fn().mockReturnValue('unknown'),
         normalizeQuality: jest.fn((raw?: string) => raw || '720p'),
         defaultQuality: jest.fn().mockReturnValue('720p'),
         availableQualities: jest.fn().mockReturnValue([
@@ -298,7 +309,16 @@ describe('HLS direct remux, continuous transcode & LRU cache', () => {
         transcoder as any,
       );
 
-      return { svc, session, sessionRepo, qb, transcoder, probed };
+      return {
+        svc,
+        session,
+        sessionRepo,
+        groupRepo,
+        groupUserMapRepo,
+        qb,
+        transcoder,
+        probed,
+      };
     }
 
     it('serves fMP4 remux playlist with rewritten init.mp4 and m4s URLs and shares cache by hash', async () => {
@@ -454,6 +474,211 @@ describe('HLS direct remux, continuous transcode & LRU cache', () => {
       expect(svc.computeBatchCount(dlSession as any, 120, 6, 20, '720p')).toBe(
         3,
       );
+    });
+
+    it('blocks non-host viewers from creating room playback sessions or starting early transcode', async () => {
+      const { svc, session, groupRepo, groupUserMapRepo } = createService({
+        session: {
+          user_id: 'host-1',
+          group_id: 'group-1',
+          status: 'downloading',
+        },
+      });
+      groupRepo.findOne.mockResolvedValue({
+        group_id: 'group-1',
+        host_user_id: 'host-1',
+      });
+      groupUserMapRepo.findOne.mockResolvedValue({
+        group_id: 'group-1',
+        user_id: 'viewer-1',
+      });
+
+      // 观众无权为房间创建流媒体或 BT 播放会话
+      await expect(
+        svc.createFromStream('viewer-1', {
+          streamUrl: 'https://example.com/a.m3u8',
+          groupId: 'group-1',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        svc.create('viewer-1', {
+          uri: 'magnet:?xt=urn:btih:abc123',
+          groupId: 'group-1',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      // 房间 BT 下载未完成且房主未触发提前转码时，观众不能抢先触发转码 HLS
+      expect(session.status).toBe('downloading');
+      await expect(
+        svc.getHlsPlaylist('sess-1', 'viewer-1', 'tok', '720p'),
+      ).rejects.toThrow(ForbiddenException);
+      svc.onModuleDestroy();
+    });
+
+    it('detects MP4 moov atom at head vs tail without ffmpeg', () => {
+      const svc = new MediaTranscodeService();
+      const makeBox = (type: string, bodyLen: number) => {
+        const b = Buffer.alloc(8 + bodyLen);
+        b.writeUInt32BE(8 + bodyLen, 0);
+        b.write(type, 4, 4, 'ascii');
+        return b;
+      };
+
+      const faststartPath = join(workDir, 'faststart.mp4');
+      writeFileSync(
+        faststartPath,
+        Buffer.concat([
+          makeBox('ftyp', 16),
+          makeBox('moov', 32),
+          makeBox('mdat', 64),
+        ]),
+      );
+      expect(svc.inspectMp4MoovPosition(faststartPath)).toBe('head');
+
+      const tailMoovPath = join(workDir, 'tail.mp4');
+      writeFileSync(
+        tailMoovPath,
+        Buffer.concat([
+          makeBox('ftyp', 16),
+          makeBox('free', 8),
+          makeBox('mdat', 64),
+          makeBox('moov', 32),
+        ]),
+      );
+      expect(svc.inspectMp4MoovPosition(tailMoovPath)).toBe('tail');
+
+      expect(svc.inspectMp4MoovPosition(fakeMediaPath)).toBe('unknown');
+    });
+
+    it('routes ready BT H.264 MP4 to fMP4 HLS direct remux, falls back cleanly without ffmpeg, and exposes mp4MoovAtTail while downloading', async () => {
+      const mp4Path = join(workDir, 'ep07.mp4');
+      writeFileSync(mp4Path, Buffer.alloc(1024 * 600, 1));
+      const h264Probed: ProbedMedia = {
+        formatName: 'mov,mp4,m4a,3gp,3g2,mj2',
+        videoCodec: 'h264',
+        videoProfile: 'High',
+        videoLevel: 40,
+        videoPixFmt: 'yuv420p',
+        audioCodec: 'aac',
+        audioChannels: 2,
+        width: 1920,
+        height: 1080,
+        durationSec: 1420,
+        subtitleTracks: [],
+      };
+
+      // 1) 下载完成后 + ffmpeg 可用 → 统一走 fMP4 HLS 零转码直出（且可切清晰度）
+      const { svc } = createService({
+        session: {
+          file_name: 'ep07.mp4',
+          local_path: mp4Path,
+          status: 'ready',
+        },
+        transcoder: {
+          checkAvailable: jest.fn().mockReturnValue(true),
+          probe: jest.fn().mockReturnValue(h264Probed),
+        },
+      });
+      const readyView = await svc.getSession('sess-1', 'u1');
+      expect(readyView.remuxRequired).toBe(true);
+      expect(readyView.directRemuxSupported).toBe(true);
+      expect(readyView.mp4MoovAtTail).toBeUndefined();
+      expect(readyView.transcodeQualities?.length).toBeGreaterThan(0);
+
+      // /stream 兜底保留 206 Range + 私有缓存头
+      const streamRes = await svc.openStream('sess-1', 'u1', 'bytes=0-1023');
+      expect(streamRes.partial).toBe(true);
+      expect(streamRes.start).toBe(0);
+      expect(streamRes.end).toBe(1023);
+      expect(streamRes.cacheControl).toBe('private, max-age=3600');
+      await new Promise<void>((resolve) => {
+        streamRes.stream.once('close', resolve);
+        streamRes.stream.once('error', () => resolve());
+        (streamRes.stream as any).destroy?.();
+      });
+      svc.onModuleDestroy();
+
+      // 2) 服务器无 ffmpeg → 优雅回退原生 /stream，不误标 remuxRequired
+      const { svc: noFfSvc } = createService({
+        session: {
+          file_name: 'ep07.mp4',
+          local_path: mp4Path,
+          status: 'ready',
+        },
+        transcoder: {
+          checkAvailable: jest.fn().mockReturnValue(false),
+          probe: jest.fn().mockReturnValue(h264Probed),
+        },
+      });
+      const fallbackView = await noFfSvc.getSession('sess-1', 'u1');
+      expect(fallbackView.remuxRequired).toBe(false);
+      expect(fallbackView.directRemuxSupported).toBe(false);
+      noFfSvc.onModuleDestroy();
+
+      // 3) 下载中 + 非 faststart MP4（moov 在片尾）：先探测失败，变 ready 后立即突破冷却并切直出
+      const probeMock = jest
+        .fn()
+        .mockReturnValueOnce(null)
+        .mockReturnValueOnce(h264Probed);
+      const {
+        svc: dlSvc,
+        session: dlSess,
+        qb: dlQb,
+      } = createService({
+        session: {
+          file_name: 'ep07.mp4',
+          local_path: mp4Path,
+          status: 'downloading',
+          progress: 0.4,
+        },
+        transcoder: {
+          probe: probeMock,
+          inspectMp4MoovPosition: jest.fn().mockReturnValue('tail'),
+        },
+      });
+      dlQb.getTorrent.mockResolvedValue({
+        progress: 0.4,
+        downloaded: 1024 * 240,
+        size: 1024 * 600,
+        save_path: workDir,
+      });
+      const dlView = await dlSvc.getSession('sess-1', 'u1');
+      expect(dlView.remuxRequired).toBe(false);
+      expect(dlView.mp4MoovAtTail).toBe(true);
+
+      // 模拟下载完成，下一次 getSession 必须立即重探成功（不被 10s probeRetryAt 挡住）
+      dlSess.status = 'ready';
+      dlSess.progress = 1;
+      const afterReadyView = await dlSvc.getSession('sess-1', 'u1');
+      expect(probeMock).toHaveBeenCalledTimes(2);
+      expect(afterReadyView.remuxRequired).toBe(true);
+      expect(afterReadyView.directRemuxSupported).toBe(true);
+      dlSvc.onModuleDestroy();
+    });
+
+    it('deduplicates concurrent getSession polling against qBittorrent while downloading', async () => {
+      const { svc, qb } = createService({
+        session: { status: 'downloading', progress: 0.25 },
+      });
+      qb.getTorrent.mockImplementation(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+        return {
+          progress: 0.3,
+          downloaded: 1024 * 180,
+          size: 1024 * 600,
+          save_path: workDir,
+        };
+      });
+
+      await Promise.all([
+        svc.getSession('sess-1', 'u1'),
+        svc.getSession('sess-1', 'u1'),
+        svc.getSession('sess-1', 'u1'),
+        svc.getSession('sess-1', 'u1'),
+        svc.getSession('sess-1', 'u1'),
+      ]);
+      expect(qb.getTorrent).toHaveBeenCalledTimes(1);
+      svc.onModuleDestroy();
     });
   });
 });

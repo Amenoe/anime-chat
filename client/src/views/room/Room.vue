@@ -33,6 +33,7 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '@/utils/notify'
 import { useRoomStore } from '@/stores/modules/room'
 import { useHomeStore } from '@/stores/modules/home'
 import { useLoginStore } from '@/stores/modules/login'
@@ -62,7 +63,7 @@ onMounted(async () => {
   }
   if (!loginStore.token) {
     loginStore.requestLogin(route.fullPath)
-    ElNotification({
+    notify({
       type: 'info',
       title: '请先登录',
       message: '登录成功后将自动回到该放映室',
@@ -81,7 +82,7 @@ onMounted(async () => {
       ])
     }
   } catch (err: any) {
-    ElNotification({
+    notify({
       type: 'error',
       title: '进入放映室失败',
       message: err?.message || '请稍后重试',
@@ -92,7 +93,7 @@ onMounted(async () => {
 
 watch(group, (val) => {
   if (!val && !joining.value) {
-    ElNotification({ type: 'warning', title: '放映室已关闭' })
+    notify({ type: 'warning', title: '放映室已关闭' })
     const animeId = homeStore.anime_id
     router.replace(animeId ? `/detail/${animeId}` : '/')
   }

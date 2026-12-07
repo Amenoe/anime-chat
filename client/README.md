@@ -19,6 +19,6 @@ pnpm build         # type-check && build-only
 pnpm lint          # ESLint 检查
 ```
 
-环境变量见 `.env.development` / `.env.production`（生产 `VITE_SERVE_URL` 留空走同源）。
+环境变量见 `.env.development` / `.env.test` / `.env.production`（测试与生产 `VITE_SERVE_URL` 均留空走同源；测试构建 `pnpm build:test`）。
 
 > 后端位于同仓 `../server/`；完整项目介绍见 [`../README.md`](../README.md)，工程文档索引见 [`../docs/README.md`](../docs/README.md)，前端开发约束见 [`./AGENTS.md`](./AGENTS.md)。

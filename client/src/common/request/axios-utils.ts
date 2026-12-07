@@ -1,6 +1,7 @@
 import axios from 'axios'
 import type { AxiosInstance, AxiosRequestConfig } from 'axios'
 import localCache from '@/utils/cache'
+import { notify } from '@/utils/notify'
 
 declare module 'axios' {
   interface AxiosRequestConfig {
@@ -61,7 +62,7 @@ function handleUnauthorized(serverMessage?: string) {
   // 并发 401 只提示一次：这段逻辑与文案来源无关，保持原样
   if (authExpiredNotifying) return
   authExpiredNotifying = true
-  ElNotification({
+  notify({
     type: 'warning',
     title: '请重新登录',
     message: serverMessage || '登录已过期或无效，请重新登录',
@@ -150,7 +151,7 @@ export default class AxiosUtils {
           return Promise.reject(response.data)
         }
         if (response.data?.code != 200) {
-          ElNotification({
+          notify({
             type: 'error',
             title: `请求错误 ${response.data?.code ?? ''}`,
             message: response.data?.message || '请求失败',
@@ -216,13 +217,13 @@ export default class AxiosUtils {
           return Promise.reject(error)
         }
         if (status === 500) {
-          ElNotification({
+          notify({
             type: 'error',
             title: `请求错误 ${status}`,
             message: '服务器出现问题，请稍等QAQ',
           })
         } else {
-          ElNotification({
+          notify({
             type: 'error',
             title: `请求错误 ${payload?.code ?? status ?? ''}`,
             message: payload?.message || error.message || '网络异常',

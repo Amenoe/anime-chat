@@ -686,6 +686,7 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '@/utils/notify'
 import { useLoginStore } from '@/stores/modules/login'
 import { useUserAnimeStore } from '@/stores/modules/userAnime'
 import { useWatchRoom } from '@/composables/useWatchRoom'
@@ -911,7 +912,7 @@ const logoutClick = async () => {
   await loginStore.logoutAction(true)
   guestBannerDismissed.value = false
   syncUpdateForm()
-  ElNotification({
+  notify({
     type: 'success',
     title: '已退出并切换为新游客账号',
   })
@@ -941,7 +942,7 @@ const updateClick = () => {
     }
 
     if (changedLabels.length === 0) {
-      ElNotification({
+      notify({
         type: 'info',
         title: '未做任何修改',
       })
@@ -958,7 +959,7 @@ const updateClick = () => {
     updating.value = true
     try {
       await loginStore.updateUserAction(loginStore.userInfo.user_id, payload)
-      ElNotification({
+      notify({
         type: 'success',
         title: '更新成功',
       })
@@ -971,7 +972,7 @@ const updateClick = () => {
             password: payload.password,
           })
         } catch {
-          ElNotification({
+          notify({
             type: 'warning',
             title: '请重新登录',
             message: '密码已更新，请使用新密码重新登录',
@@ -992,13 +993,13 @@ async function onAvatarChange(uploadFile: UploadFile) {
   if (!raw) return
 
   if (raw.size > MAX_AVATAR_SIZE) {
-    ElNotification({ type: 'error', title: '图片不能超过 5MB' })
+    notify({ type: 'error', title: '图片不能超过 5MB' })
     return
   }
 
   const allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
   if (raw.type && !allowed.includes(raw.type)) {
-    ElNotification({ type: 'error', title: '仅支持 jpg / png / gif / webp' })
+    notify({ type: 'error', title: '仅支持 jpg / png / gif / webp' })
     return
   }
 
@@ -1011,7 +1012,7 @@ async function onCropConfirm(file: File) {
   uploading.value = true
   try {
     await loginStore.uploadAvatarAction(file)
-    ElNotification({ type: 'success', title: '头像上传成功' })
+    notify({ type: 'success', title: '头像上传成功' })
   } catch {
     /* 拦截器已提示 */
   } finally {
@@ -1117,7 +1118,7 @@ async function loadCatalog(force = false) {
     catalogPrefs.value = loadCatalogPrefs()
     await loadSources()
     if (errors.length) {
-      ElNotification({
+      notify({
         type: 'warning',
         title: '部分订阅拉取失败',
         message: errors.join('；'),
@@ -1411,7 +1412,7 @@ async function onCancel(bangumiId: number) {
   })
   if (!ok) return
   await userAnimeStore.cancel(bangumiId)
-  ElNotification({ type: 'success', title: '已取消追番' })
+  notify({ type: 'success', title: '已取消追番' })
 }
 </script>
 
@@ -1919,9 +1920,13 @@ async function onCancel(bangumiId: number) {
   background: transparent;
   color: var(--font-unactive-color);
   font-size: 13px;
+  line-height: 1.4;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: all 0.2s;
+  // 仅过渡颜色与边框，避免 Windows 下 Microsoft YaHei 切换字重（400 → 600 伪粗体）导致小字号笔画变形和宽度抖动
+  transition: background-color 0.2s, border-color 0.2s, color 0.2s;
+  -webkit-font-smoothing: antialiased;
 
   &:hover {
     color: var(--primary-color);
@@ -1932,7 +1937,6 @@ async function onCancel(bangumiId: number) {
     background: rgba(104, 198, 189, 0.16);
     border-color: var(--primary-color);
     color: var(--primary-color);
-    font-weight: 600;
   }
 }
 

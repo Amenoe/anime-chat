@@ -163,6 +163,7 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '@/utils/notify'
 import { useHomeStore } from '@/stores/modules/home'
 import { useLoginStore } from '@/stores/modules/login'
 import { useUserAnimeStore } from '@/stores/modules/userAnime'
@@ -241,7 +242,7 @@ watch(
 
 const ensureLogin = () => {
   if (loginStore.token === '') {
-    ElNotification({ type: 'error', message: '您还没有登录' })
+    notify({ type: 'error', message: '您还没有登录' })
     return false
   }
   return true
@@ -277,7 +278,7 @@ async function onCollectCommand(cmd: string) {
   if (!ensureLogin()) return
   if (cmd === 'cancel') {
     await userAnimeStore.cancel(anime_id)
-    ElNotification({ type: 'success', title: '已取消追番' })
+    notify({ type: 'success', title: '已取消追番' })
     return
   }
   const d = detailData.value
@@ -290,7 +291,7 @@ async function onCollectCommand(cmd: string) {
     // 总集数在这里存一份，追番列表就不用逐条回查 Bangumi 了
     total_episodes: d?.eps || 0,
   })
-  ElNotification({
+  notify({
     type: 'success',
     title: `已标记为${userAnimeStore.labelOf(cmd as UserAnimeStatus)}`,
   })

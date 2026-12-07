@@ -85,10 +85,15 @@
         <p class="vod-player__dl-title">{{ session?.fileName || '正在获取种子信息…' }}</p>
         <el-progress class="vod-player__dl-bar" :percentage="progressPercent" :stroke-width="8" />
         <p class="vod-player__dl-meta">
-          {{ statusLabel }} · {{ progressText }} · 下载完成后自动启用原画直出起播
+          {{ statusLabel }} · {{ progressText }} ·
+          {{
+            session?.mp4MoovAtTail
+              ? '该 MP4 索引在片尾，下载完成后自动原画直出秒播'
+              : '下载完成后自动启用原画直出起播'
+          }}
         </p>
         <el-button v-if="canForceEarlyPlay" size="small" plain @click="onForceEarlyPlay">
-          不等待，提前边下边播（转码）
+          {{ session?.remuxRequired ? '不等待，提前边下边播（转码）' : '不等待，提前边下边播' }}
         </el-button>
       </div>
       <div v-else class="vod-player__placeholder">
@@ -101,7 +106,9 @@
 
     <div v-if="session" class="vod-player__status">
       <span class="tag">{{ statusLabel }}</span>
-      <span v-if="session.remuxRequired" class="mode">转封装</span>
+      <span v-if="session.remuxRequired" class="mode">{{
+        session.directRemuxSupported ? '原画直出' : '转封装'
+      }}</span>
       <span v-if="!isStreamSession" class="meta">{{ progressText }}</span>
       <span v-if="session.fileName" class="file" :title="session.fileName">{{
         session.fileName
@@ -119,6 +126,7 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '@/utils/notify'
 import {
   buildHlsPlaylistUrl,
   buildPlaybackStreamUrl,
@@ -218,8 +226,9 @@ const isWaitingDownload = computed(() => {
 })
 
 const canForceEarlyPlay = computed(() => {
+  if (!isHost.value) return false
   const s = session.value
-  if (!s || !isWaitingDownload.value || !s.fileName) return false
+  if (!s || !isWaitingDownload.value || !s.fileName || s.mp4MoovAtTail) return false
   return s.status === 'playable' || progressPercent.value >= 3
 })
 
@@ -251,6 +260,7 @@ function onRemuxFailed() {
 }
 
 function onForceEarlyPlay() {
+  if (!isHost.value) return
   forceStreamWhileDownloading.value = true
   if (session.value && canMountPlayer(session.value)) {
     waitingMeta.value = false
@@ -287,7 +297,7 @@ async function refresh() {
 function startPoll(id?: string) {
   stopPoll()
   if (id) pollSessionId = id
-  pollTimer = setInterval(refresh, 2500)
+  pollTimer = setInterval(refresh, 3000)
 }
 
 /** 会话切换（房主换源 / 成员进房 / 成员收到 set_source）→ 重新加载 */
@@ -379,7 +389,7 @@ function isStreamUri(uri: string) {
 }
 
 async function beginSession(kind: 'bt' | 'stream', uri: string, titleText?: string) {
-  if (creating.value) return
+  if (!isHost.value || creating.value) return
   creating.value = true
   candidates.value = []
   try {
@@ -402,7 +412,7 @@ async function beginSession(kind: 'bt' | 'stream', uri: string, titleText?: stri
     await refreshById(s.id)
   } catch (e: any) {
     waitingMeta.value = false
-    ElNotification({
+    notify({
       type: 'error',
       title: '创建播放失败',
       message: e?.message || '请稍后重试',
@@ -433,19 +443,22 @@ async function refreshById(id: string) {
 }
 
 function playManual() {
+  if (!isHost.value) return
   const uri = manualUri.value.trim()
   if (!uri) return
   void beginSession(isStreamUri(uri) ? 'stream' : 'bt', uri)
 }
 
 function playCandidate(c: PlayCandidate) {
+  if (!isHost.value) return
   void beginSession(c.kind === 'stream' ? 'stream' : 'bt', c.uri, c.title)
 }
 
 async function search() {
+  if (!isHost.value) return
   const kw = keyword.value.trim()
   if (!kw) {
-    ElNotification({ type: 'warning', title: '请输入要搜索的番剧名或关键词' })
+    notify({ type: 'warning', title: '请输入要搜索的番剧名或关键词' })
     return
   }
   const token = ++searchToken
@@ -455,7 +468,7 @@ async function search() {
     if (token !== searchToken) return
     candidates.value = hits || []
     if (!candidates.value.length) {
-      ElNotification({
+      notify({
         type: 'info',
         title: '没有搜到资源',
         message: '确认「个人中心 → 数据源」里有启用的站点，或换个关键词',
@@ -463,7 +476,7 @@ async function search() {
     }
   } catch (e: any) {
     if (token !== searchToken) return
-    ElNotification({
+    notify({
       type: 'error',
       title: '搜源失败',
       message: e?.message || '请稍后重试',

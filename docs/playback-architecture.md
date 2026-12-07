@@ -80,9 +80,9 @@ docker compose -f docker-compose.playback.yml up -d
   → 后台 prepareTorrent：qB 加种（409 幂等）→ 只保留选中的视频文件 → 打开顺序下载 → 算 local_path
   → 前端轮询会话，拿到 fileName 后才挂播放器（此时才知道要不要转封装）
   → GET /api/playback/sessions/:id/stream?token=JWT
-       · mp4/webm/ts：按「已下载字节」裁剪 Range，下载中即可播
-       · mkv/HEVC：HLS 静态 playlist + 分片按需转码（/hls.m3u8 + /hls/:i.ts）
-  → 缓冲不足 → 503 → 播放器 2s 后自动重试（AnimePlayer autoRetry）
+       · 下载中 mp4/webm/ts（faststart）：按「已下载字节」裁剪 Range（206），下载中即可播；moov 在片尾时自动提示等下完
+       · 已下完 BT（mkv/HEVC/mp4）及下载中 mkv/HEVC：走 HLS（/hls.m3u8 + /hls/:file，支持 fMP4 零转码直出与 720p/480p 切换）
+  → 缓冲不足 → 503 → 播放器按指数退避重试（AnimePlayer 关闭 Artplayer 内置 5 连重连，避免重试风暴）
 ```
 
 **默认不再拷到 MinIO**（`PLAYBACK_UPLOAD_TO_MINIO=false`），避免双份磁盘与多余传输。
@@ -145,12 +145,13 @@ PLAYBACK_TRANSCODE_MAX_HEIGHT=         # 留空自动：2 核以下 libx264 推�
 PLAYBACK_TRANSCODE_CONCURRENCY=        # 留空自动：floor(cores/2)（2 核为 1，防双进程争抢 vCPU）
 ```
 
-### mkv / HEVC：零转码 fMP4 直出优先 + Jellyfin 式连续单进程转码 + 哈希共享缓存
+### BT 统一 HLS 通道：零转码 fMP4 直出优先 + Jellyfin 式连续单进程转码 + 哈希共享缓存
 
-为什么不是一条 fMP4 流：fragmented mp4 没有 moov 索引，`<video>` 的 `duration` 只能是
-「已经收到的部分」（实测停在 20 秒），进度条拖不动。
+为什么不是一条 fMP4 流或全量原生 `/stream`：
+- fragmented mp4 流没有 moov 索引，`<video>` 拿不到真实总时长、进度条拖不动；
+- 原生 `<video>` 播 `.mp4` 在遇到非 `faststart`（`moov` 位于片尾）或多人高并发时，容易出现整片预拉打爆带宽、无法降级 `720p/480p` 等问题。
 
-现在采用**混合双路径 + 空间换时间**架构：
+现在采用**混合双路径 + 空间换时间**架构（已下完的 BT `.mp4` H.264/HEVC 在 ffmpeg 可用时也统一走路径 A；无 ffmpeg 或下载中 `faststart` MP4 回退 `/stream` 206 Range，已就绪 `/stream` 带 `private, max-age=3600` 并在断开时销毁底层流）：
 
 - **路径 A · 零转码直出（`quality=remux`，默认首选）**：
   - `ffprobe` 探测片源 `videoCodec / videoProfile / videoLevel / videoPixFmt / audioChannels` 并随 `GET /api/playback/sessions/:id` 下发；

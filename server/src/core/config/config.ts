@@ -4,8 +4,9 @@ import { cpus } from 'os';
 import { join } from 'path';
 
 /**
- * development / production 两套配置：
+ * development / test / production 三套配置：
  *   .env.development  ← pnpm start:dev
+ *   .env.test         ← NODE_ENV=test（仅存测试服务器，避免干扰本地 Jest）
  *   .env.production   ← pnpm start:prod
  */
 const nodeEnv = process.env.NODE_ENV || 'development';
@@ -33,6 +34,7 @@ function required(name: string, fallback?: string): string {
 export const appConfig = {
   nodeEnv,
   isDev: nodeEnv === 'development',
+  isTest: nodeEnv === 'test',
   isProd: nodeEnv === 'production',
 };
 
