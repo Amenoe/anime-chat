@@ -7,21 +7,41 @@
 #   pnpm --dir server build
 #
 # 可用环境变量：
+#   DEPLOY_ENV      目标环境：production（默认）或 test
 #   DEPLOY_HOST     服务器地址，默认 8.130.120.172
 #   DEPLOY_USER     登录用户，默认 root
 #   DEPLOY_PORT     SSH 端口，默认 22
 #   DEPLOY_SSH_KEY  私钥路径，默认 ~/.ssh/deploy_key
-#   APP_DIR         服务器上的项目目录，默认 /www/wwwroot/anime-chat
+#   APP_DIR         服务器上的项目目录（production 默认 /www/wwwroot/anime-chat，test 默认 /www/wwwroot/anime-chat-test）
+#   SERVICE         systemd 服务名（缺省由 remote-deploy.sh 按 DEPLOY_ENV 决定）
+#   HEALTH_URL      健康检查地址（缺省由 remote-deploy.sh 按 DEPLOY_ENV 决定）
+#   DEPLOY_ROOT     备份根目录（缺省由 remote-deploy.sh 按 DEPLOY_ENV 决定）
+#   KEEP_RELEASES   保留历史备份份数（production 默认 5，test 默认 2）
+#   AUTO_STOP_AFTER 测试环境自动休眠时长（test 默认 6h，设 off/0 禁用）
+#   STOP_TEST_AFTER_PROD_DEPLOY 生产发布成功后是否顺手停掉测试服（production 默认 true）
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT_DIR=$(cd "$SCRIPT_DIR/../.." && pwd)
 
+DEPLOY_ENV=${DEPLOY_ENV:-production}
+case "$DEPLOY_ENV" in
+  production) DEFAULT_APP_DIR=/www/wwwroot/anime-chat ;;
+  test) DEFAULT_APP_DIR=/www/wwwroot/anime-chat-test ;;
+  *) printf '\033[31m✗ 不支持的 DEPLOY_ENV=%s（仅支持 production / test）\033[0m\n' "$DEPLOY_ENV" >&2; exit 1 ;;
+esac
+
 DEPLOY_HOST=${DEPLOY_HOST:-8.130.120.172}
 DEPLOY_USER=${DEPLOY_USER:-root}
 DEPLOY_PORT=${DEPLOY_PORT:-22}
 DEPLOY_SSH_KEY=${DEPLOY_SSH_KEY:-$HOME/.ssh/deploy_key}
-APP_DIR=${APP_DIR:-/www/wwwroot/anime-chat}
+APP_DIR=${APP_DIR:-$DEFAULT_APP_DIR}
+SERVICE=${SERVICE:-}
+HEALTH_URL=${HEALTH_URL:-}
+DEPLOY_ROOT=${DEPLOY_ROOT:-}
+KEEP_RELEASES=${KEEP_RELEASES:-}
+AUTO_STOP_AFTER=${AUTO_STOP_AFTER:-}
+STOP_TEST_AFTER_PROD_DEPLOY=${STOP_TEST_AFTER_PROD_DEPLOY:-}
 
 log() { printf '\033[36m▶ %s\033[0m\n' "$*"; }
 die() { printf '\033[31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
@@ -32,7 +52,7 @@ die() { printf '\033[31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 
 COMMIT=$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)
 STAMP=$(date +%Y%m%d%H%M%S)
-REMOTE_PKG="/tmp/anime-chat-dist-${COMMIT}-${STAMP}.tgz"
+REMOTE_PKG="/tmp/anime-chat-${DEPLOY_ENV}-dist-${COMMIT}-${STAMP}.tgz"
 LOCAL_PKG=$(mktemp /tmp/anime-chat-dist.XXXXXX).tgz
 
 cleanup() { rm -f "$LOCAL_PKG"; }
@@ -64,9 +84,11 @@ COPYFILE_DISABLE=1 tar $TAR_XATTR -czf "$LOCAL_PKG" -C "$ROOT_DIR" \
 log "上传到 ${DEPLOY_USER}@${DEPLOY_HOST}:${REMOTE_PKG}"
 scp "${SCP_OPTS[@]}" -q "$LOCAL_PKG" "${DEPLOY_USER}@${DEPLOY_HOST}:${REMOTE_PKG}"
 
-log "在服务器执行发布"
+log "在服务器执行发布（环境：${DEPLOY_ENV}，目录：${APP_DIR}）"
+REMOTE_ENV=$(printf 'DEPLOY_ENV=%q SERVICE=%q HEALTH_URL=%q DEPLOY_ROOT=%q KEEP_RELEASES=%q AUTO_STOP_AFTER=%q STOP_TEST_AFTER_PROD_DEPLOY=%q' \
+  "$DEPLOY_ENV" "$SERVICE" "$HEALTH_URL" "$DEPLOY_ROOT" "$KEEP_RELEASES" "$AUTO_STOP_AFTER" "$STOP_TEST_AFTER_PROD_DEPLOY")
 ssh "${SSH_OPTS[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
-  "bash --noprofile --norc -s -- '$REMOTE_PKG' '$COMMIT' '$APP_DIR'" \
+  "$REMOTE_ENV bash --noprofile --norc -s -- '$REMOTE_PKG' '$COMMIT' '$APP_DIR'" \
   < "$SCRIPT_DIR/remote-deploy.sh"
 
-log "发布完成"
+log "发布完成（${DEPLOY_ENV}）"

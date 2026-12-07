@@ -1,9 +1,10 @@
 # 持续集成 + 持续部署（GitHub Actions）
 #
 # 流程：
-#   PR / push 任意分支 ──► 构建与单测（依赖、类型检查、lint、单测、前后端构建）
-#                      ──► 集成 E2E（起真实 MySQL 8.0 + 导入 schema.sql + 跑 auth/admin/core E2E）
-#   push main / 手动触发 ──► 构建、单测与 E2E 全部通过后，发布产物到生产服务器并重启服务
+#   PR（main / test）     ──► 构建与单测 + 集成 E2E（真实 MySQL 8.0）
+#   push test             ──► 构建（client/.env.test）+ E2E ──► 按需拉起测试环境（8080/3001，默认 6h 后自动停机）
+#   push main             ──► 构建（client/.env.production）+ E2E ──► 发布生产（3000）并自动停掉测试服释放内存
+#   workflow_dispatch     ──► 可手工选择目标环境（auto / test / production）与测试自动休眠时长
 #
 # 设计取舍：构建与测试全部放在 GitHub 托管 runner 上（服务器只有 2C2G），
 # 部署只做「上传 dist → 原子切换 → 必要时装依赖 → 重启 → /api/health 健康检查（失败自动回滚）」。
@@ -16,10 +17,25 @@ name: CI/CD
 
 on:
   push:
-    branches: [main]
+    branches: [main, test]
   pull_request:
-    branches: [main]
+    branches: [main, test]
   workflow_dispatch:
+    inputs:
+      target:
+        description: '部署目标环境（auto 按当前分支自动判断）'
+        required: false
+        type: choice
+        options:
+          - auto
+          - test
+          - production
+        default: auto
+      auto_stop_after:
+        description: '测试环境自动休眠时长（如 6h、2h，填 off 禁用，仅 test 生效）'
+        required: false
+        type: string
+        default: '6h'
 
 # 同一分支只保留最新一次运行，避免两次部署互相打断
 concurrency:
@@ -39,7 +55,23 @@ jobs:
   build:
     name: 构建与单元测试
     runs-on: ubuntu-latest
+    outputs:
+      deploy_env: ${{ steps.resolve_env.outputs.deploy_env }}
     steps:
+      - name: 判定目标环境
+        id: resolve_env
+        run: |
+          TARGET="${{ github.event.inputs.target || 'auto' }}"
+          if [ "$TARGET" = "test" ] || [ "$TARGET" = "production" ]; then
+            DEPLOY_ENV="$TARGET"
+          elif [ "${{ github.ref }}" = "refs/heads/test" ] || [ "${{ github.base_ref }}" = "test" ]; then
+            DEPLOY_ENV="test"
+          else
+            DEPLOY_ENV="production"
+          fi
+          echo "deploy_env=${DEPLOY_ENV}" >> "$GITHUB_OUTPUT"
+          echo "目标环境：${DEPLOY_ENV}"
+
       - name: 检出代码
         uses: actions/checkout@v4
 
@@ -71,8 +103,13 @@ jobs:
       - name: 前端代码检查
         run: pnpm --dir client lint
 
-      - name: 前端构建
-        run: pnpm --dir client build-only
+      - name: 前端构建（${{ steps.resolve_env.outputs.deploy_env }}）
+        run: |
+          if [ "${{ steps.resolve_env.outputs.deploy_env }}" = "test" ]; then
+            pnpm --dir client build-only:test
+          else
+            pnpm --dir client build-only
+          fi
 
       - name: 后端类型检查
         run: pnpm --dir server exec tsc --noEmit -p tsconfig.build.json
@@ -209,17 +246,17 @@ jobs:
             exit 1
           fi
 
-  deploy:
-    name: 部署到生产
+  deploy_test:
+    name: 部署到测试环境（按需拉起）
     needs: [build, e2e]
-    # 只有 main 分支的 push 或手动触发才部署；PR 只跑构建校验与 E2E
     if: >-
       github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+      needs.build.outputs.deploy_env == 'test' &&
+      (github.ref == 'refs/heads/test' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     environment:
-      name: production
-      url: http://8.130.120.172
+      name: test
+      url: http://8.130.120.172:8080
     steps:
       - name: 检出部署脚本
         uses: actions/checkout@v4
@@ -236,7 +273,51 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${SSH_KEY:-}" ]; then
-            echo "::error::未配置 DEPLOY_SSH_KEY，见 docs/DEPLOYMENT.md §20" >&2
+            echo "::error::未配置 DEPLOY_SSH_KEY，见 docs/DEPLOYMENT.md §11.2" >&2
+            exit 1
+          fi
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p 22 -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: 发布测试环境
+        env:
+          DEPLOY_ENV: test
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || '8.130.120.172' }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER || 'root' }}
+          AUTO_STOP_AFTER: ${{ github.event.inputs.auto_stop_after || '6h' }}
+        run: bash scripts/deploy/deploy.sh
+
+  deploy:
+    name: 部署到生产
+    needs: [build, e2e]
+    # 只有 main 分支的 push 或手动指定 production 才部署；PR 只跑构建校验与 E2E
+    if: >-
+      github.event_name != 'pull_request' &&
+      needs.build.outputs.deploy_env == 'production' &&
+      (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://www.rainmory.xyz
+    steps:
+      - name: 检出部署脚本
+        uses: actions/checkout@v4
+
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+
+      - name: 配置 SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || '8.130.120.172' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SSH_KEY:-}" ]; then
+            echo "::error::未配置 DEPLOY_SSH_KEY，见 docs/DEPLOYMENT.md §11.2" >&2
             exit 1
           fi
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
@@ -248,6 +329,7 @@ jobs:
       - name: 发布
         env:
           # 不指定 DEPLOY_SSH_KEY 时脚本默认用 ~/.ssh/deploy_key（上一步写入）
+          DEPLOY_ENV: production
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || '8.130.120.172' }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER || 'root' }}
         run: bash scripts/deploy/deploy.sh

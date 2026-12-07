@@ -5,8 +5,10 @@
   "scripts": {
     "dev": "vite",
     "build": "pnpm run type-check && pnpm run build-only",
+    "build:test": "pnpm run type-check && pnpm run build-only:test",
     "preview": "vite preview",
     "build-only": "vite build",
+    "build-only:test": "vite build --mode test",
     "type-check": "vue-tsc --noEmit",
     "lint": "eslint . --ext .vue,.js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts --fix --ignore-path .gitignore",
     "web-norm": "web-norm",
