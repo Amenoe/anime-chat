@@ -14,6 +14,7 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '@/utils/notify'
 import { useRoomStore } from '@/stores/modules/room'
 import ChatPaneBase from '@/components/Chat/ChatPaneBase.vue'
 import { copyText, shareUrlOf } from '@/utils/share'
@@ -29,7 +30,7 @@ const onlineUsers = computed(() => roomStore.onlineUsers)
 
 function onSend(text: string) {
   if (!connected.value) {
-    ElNotification({ type: 'warning', title: '未连接放映室' })
+    notify({ type: 'warning', title: '未连接放映室' })
     return
   }
   roomStore.sendMessage(text)
@@ -37,7 +38,7 @@ function onSend(text: string) {
 
 function onSendMedia(message: string, type: 'image' | 'audio') {
   if (!connected.value) {
-    ElNotification({ type: 'warning', title: '未连接放映室' })
+    notify({ type: 'warning', title: '未连接放映室' })
     return
   }
   roomStore.sendMessage(message, type)
@@ -47,10 +48,10 @@ async function copyRoomLink() {
   const seasonId = String(route.params.seasonId || '')
   const url = shareUrlOf(router, { name: 'Room', params: { seasonId } })
   if (await copyText(url)) {
-    ElNotification({ type: 'success', title: '已复制放映室链接' })
+    notify({ type: 'success', title: '已复制放映室链接' })
     return
   }
-  ElNotification({
+  notify({
     type: 'error',
     title: '复制失败',
     message: '浏览器未允许访问剪贴板，请手动复制地址栏链接',

@@ -286,15 +286,17 @@ export class PlaybackController {
       start: number;
       end: number;
       partial: boolean;
+      cacheControl?: string;
     },
   ) {
-    const { stream, contentType, size, start, end, partial } = result;
+    const { stream, contentType, size, start, end, partial, cacheControl } =
+      result;
 
     res.setHeader('Content-Type', contentType);
     // 转封装流（size=0）是从头生成的 fMP4，不接受 Range，别让浏览器误以为能 seek
     if (size > 0) res.setHeader('Accept-Ranges', 'bytes');
     else res.setHeader('Accept-Ranges', 'none');
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cache-Control', cacheControl || 'no-store');
     // 转码/转封装耗时不固定，关掉中间层缓冲，让首帧尽快出来
     res.setHeader('X-Accel-Buffering', 'no');
 
@@ -314,6 +316,16 @@ export class PlaybackController {
     stream.on('error', () => {
       if (!res.headersSent) res.status(500).end();
       else res.end();
+    });
+    // 客户端断开/拖进度中止请求时立刻销毁底层文件流或上游代理流，避免句柄与带宽泄露
+    res.on('close', () => {
+      const destroyable = stream as NodeJS.ReadableStream & {
+        destroyed?: boolean;
+        destroy?: () => void;
+      };
+      if (!destroyable.destroyed && typeof destroyable.destroy === 'function') {
+        destroyable.destroy();
+      }
     });
     stream.pipe(res);
   }

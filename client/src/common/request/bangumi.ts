@@ -1,5 +1,6 @@
 import axios from 'axios'
 import type { AxiosError, InternalAxiosRequestConfig } from 'axios'
+import { notify } from '@/utils/notify'
 
 /**
  * Bangumi API 基址。
@@ -53,7 +54,7 @@ bangumiRequest.interceptors.response.use(
       return bangumiRequest(config)
     }
     if (!config?.silentError) {
-      ElNotification({
+      notify({
         type: 'error',
         title: `Bangumi API 请求错误 ${error.response?.status ?? ''}`,
         message:

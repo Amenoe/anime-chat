@@ -88,6 +88,9 @@
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        # 显式关闭全局 proxy.conf 中的 proxy_cache cache_one，避免 Nginx 剥离客户端 Range 请求头
+        # 导致 /api/playback/sessions/:id/stream 退化为全量 200 OK
+        proxy_cache off;
         proxy_buffering off;
         proxy_request_buffering off;
         proxy_read_timeout 300s;

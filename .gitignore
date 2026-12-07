@@ -5,10 +5,13 @@ dist-ssr
 coverage
 .pnpm-store
 
-# 环境变量（各子项目里另有自己的 .env 说明）
+# 环境变量（各子项目里另有自己的 .env 说明；仅放行前端无密钥的公开模式配置）
 .env
 .env.*
 !.env.example
+!client/.env.development
+!client/.env.test
+!client/.env.production
 
 # 编辑器与系统
 .DS_Store

@@ -7,6 +7,7 @@
 ```bash
 pnpm install
 pnpm start:dev                                  # 开发模式（加载 .env.development，端口 3000）
+pnpm start:test                                 # 测试模式（加载 .env.test，仅测试服使用）
 pnpm start:prod                                 # 生产模式（加载 .env.production，需先 build）
 pnpm exec tsc --noEmit -p tsconfig.build.json   # 类型检查
 CI=true pnpm test                               # Jest 单元测试（9 套 40 用例）
@@ -19,7 +20,8 @@ pnpm run e2e:auth                               # 另有 e2e:admin / e2e:core（
 | 变量 | 说明 |
 | --- | --- |
 | `HOST` / `PORT` | 监听地址与端口（默认 `0.0.0.0` / `3000`；生产建议 `HOST=127.0.0.1`） |
-| `DB_HOST` / `DB_PORT` / `DB_USERNAME` / `DB_PASSWORD` / `DB_DATABASE` | MySQL 连接（库名 `anime_chat`） |
+| `DB_HOST` / `DB_PORT` / `DB_USERNAME` / `DB_PASSWORD` / `DB_DATABASE` | MySQL 连接（生产 `anime_chat`，测试 `anime_chat_test`） |
+| `DB_SYNCHRONIZE` | 可选，显式开关 TypeORM 自动建表（默认仅 `NODE_ENV=development` 开启，`test`/`production` 关闭） |
 | `JWT_SECRET` | accessToken 签名密钥 |
 | `JWT_REFRESH_SECRET` | 可选，refreshToken 密钥（缺省为 `JWT_SECRET + ":refresh"`，生产建议显式设置） |
 | `JWT_ACCESS_EXPIRES_IN` / `JWT_REFRESH_EXPIRES_IN` | 可选，默认 `2h` / `30d` |

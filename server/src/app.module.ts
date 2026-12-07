@@ -22,8 +22,12 @@ import { BangumiModule } from './bangumi/bangumi.module';
     TypeOrmModule.forRoot({
       ...DBConifg,
       autoLoadEntities: true,
-      // 仅开发环境自动同步表结构；生产走 docs/schema.sql / 迁移
-      synchronize: process.env.NODE_ENV !== 'production',
+      // 仅开发环境默认自动同步表结构；test / production 走 docs/schema.sql 预演真实上线 DDL，
+      // 确需临时自动建表时可显式设 DB_SYNCHRONIZE=true
+      synchronize:
+        process.env.DB_SYNCHRONIZE != null
+          ? process.env.DB_SYNCHRONIZE.toLowerCase() === 'true'
+          : process.env.NODE_ENV === 'development',
     }),
     StorageModule,
     UserModule,

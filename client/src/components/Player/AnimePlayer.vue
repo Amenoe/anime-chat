@@ -1,6 +1,16 @@
 <template>
   <div class="anime-player" :class="{ 'anime-player--controlled': controlled }">
-    <div ref="elRef" class="anime-player__el" />
+    <div class="anime-player__stage">
+      <div ref="elRef" class="anime-player__el" />
+      <button
+        v-if="controlled && autoplayBlocked && !paused"
+        type="button"
+        class="anime-player__sync-overlay"
+        @click="resumeFromAutoplayBlock"
+      >
+        点击同步房主播放
+      </button>
+    </div>
     <p v-if="hint" class="anime-player__hint">{{ hint }}</p>
     <div v-if="subtitles?.length || (qualities?.length ?? 0) > 1" class="anime-player__subs">
       <template v-if="(qualities?.length ?? 0) > 1">
@@ -46,7 +56,7 @@ const props = defineProps<{
   url?: string | null
   /** 标题展示 */
   title?: string
-  /** 观众模式：跟随房主，禁用进度条拖动与快进快退（全屏/音量仍可用） */
+  /** 观众模式：跟随房主，禁用播放/暂停、进度条拖动、快进快退与右键菜单（全屏/音量仍可用） */
   controlled?: boolean
   /** 当前房间同步的播放状态，用于播放器首次就绪时决定是否播放 */
   paused?: boolean
@@ -119,11 +129,13 @@ watch(subScale, (v) => {
   localStorage.setItem(SUB_SIZE_KEY, String(v))
   applyCueStyle()
 })
-/** 自动重试：第几次、重试后要回跳到的进度、定时器 */
+/** 自动重试：第几次、重试后要回跳到的进度、定时器（指数退避，避免重试风暴） */
 let retryCount = 0
 let pendingSeek = 0
 let retryTimer: ReturnType<typeof setTimeout> | null = null
-const MAX_RETRY = 60
+const MAX_RETRY = 12
+// 禁用 Artplayer 内部连续 5 次 1s 无退避重连，统一由下方 video:error 做指数退避重试
+Artplayer.RECONNECT_TIME_MAX = 0
 /** 同会话清晰度无缝切换：记住切前播放态，并短暂抑制内部 seek/pause 广播给房间成员 */
 let resumePlayAfterSwitch = false
 let suppressSyncEmit = false
@@ -142,6 +154,12 @@ const danmakuSettings = useDanmakuSettings()
 let applyingRemote = false
 /** 用户手动暂停标记：暂停后缓冲触发的 play 事件应忽略 */
 let userPaused = false
+/** 观众模式：正在同步房主播放/暂停状态（避免被观众本地播控拦截误反弹） */
+let applyingHostPause = false
+/** 观众模式：浏览器自动播放策略拦住了 play()，展示一次性「点击同步房主播放」浮层 */
+const autoplayBlocked = ref(false)
+/** 观众模式绑定在 Artplayer 内部节点上的拦截清理器 */
+let cleanupViewerLock: (() => void) | null = null
 
 /**
  * 用户任何一次按下（点播放按钮、点画面、拖进度条）都视为「他想让播放器动起来」，
@@ -216,6 +234,9 @@ function destroy() {
     retryTimer = null
   }
   danmakuPlugin = null
+  autoplayBlocked.value = false
+  cleanupViewerLock?.()
+  cleanupViewerLock = null
   elRef.value?.removeEventListener('pointerdown', clearUserPaused, true)
   if (player) {
     try {
@@ -228,21 +249,66 @@ function destroy() {
 }
 
 /**
- * 观众模式：锁死进度条，不能拖动 / 点击 / 触摸 seek（进度仍随画面走）。
+ * 观众模式：锁死播放/暂停、进度条、右键菜单与键盘播控（全屏/音量/弹幕仍可用）。
  *
  * ⚠️ 不要用「给外层容器设 `pointer-events: none`」来实现这件事（旧实现就是）：
  * 1. 那会连全屏、音量按钮一起点不动，手机上连横屏全屏都进不去；
  * 2. 点了全屏之后 Artplayer 会把播放器节点搬到 `document.body`（`FULLSCREEN_WEB_IN_BODY`），
- *    挂在祖先上的规则随之失效 —— 观众反而能在全屏里拖动进度条（用户就是这样发现的）。
+ *    挂在祖先上的规则随之失效 —— 观众反而能在全屏里拖动进度条或点暂停。
  *
- * 把禁用样式直接写在进度条节点上：节点被搬走也依然生效，
- * 而且 Artplayer 的触摸 seek 监听本来就绑在这个节点上，一并被 pointer-events 拦住。
+ * 把禁用样式与事件拦截直接挂在 Artplayer 内部节点上：节点被搬走也依然生效，
+ * 且点击视频区不会触发 play/pause 切换（保留双击全屏）。
  */
-function lockProgress(art: Artplayer) {
-  const progress = art.template?.$progress
-  if (!progress) return
-  progress.style.pointerEvents = 'none'
-  progress.style.cursor = 'default'
+function lockViewerControls(art: Artplayer) {
+  const { $progress, $state, $contextmenu, $controlsLeft, $video, $player } = art.template
+  if ($progress) {
+    $progress.style.pointerEvents = 'none'
+    $progress.style.cursor = 'default'
+  }
+  if ($state) {
+    $state.style.display = 'none'
+    $state.style.pointerEvents = 'none'
+  }
+  if ($contextmenu) {
+    $contextmenu.style.display = 'none'
+  }
+  const playBtn = $controlsLeft?.querySelector<HTMLElement>('.art-control-playAndPause')
+  if (playBtn) {
+    playBtn.style.display = 'none'
+  }
+
+  const blockVideoClick = (e: Event) => {
+    e.stopPropagation()
+    e.preventDefault()
+  }
+  const blockPlayKeys = (e: KeyboardEvent) => {
+    if (
+      e.code === 'Space' ||
+      e.code === 'ArrowLeft' ||
+      e.code === 'ArrowRight' ||
+      e.code === 'KeyK' ||
+      e.code === 'KeyJ' ||
+      e.code === 'KeyL'
+    ) {
+      e.stopPropagation()
+      e.preventDefault()
+    }
+  }
+
+  $video?.addEventListener('click', blockVideoClick, true)
+  $player?.addEventListener('keydown', blockPlayKeys, true)
+  cleanupViewerLock = () => {
+    $video?.removeEventListener('click', blockVideoClick, true)
+    $player?.removeEventListener('keydown', blockPlayKeys, true)
+  }
+}
+
+function resumeFromAutoplayBlock() {
+  if (!player || props.paused) {
+    autoplayBlocked.value = false
+    return
+  }
+  setPaused(false)
 }
 
 /**
@@ -288,12 +354,12 @@ function createPlayer(url: string) {
     playbackRate: !readonly,
     aspectRatio: !readonly,
     /*
-     * 观众模式禁用键盘快进/快退（hotkey）与视频区左右滑动 seek（gesture）：
-     * 进度以房主为准，观众自己去 seek 只会把自己拖离同步点。
-     * 进度条本身另用 lockProgress() 锁死 —— 见那里的注释。
+     * 观众模式禁用键盘快进/快退（hotkey）、视频区左右滑动 seek（gesture）与长按倍速（fastForward）：
+     * 进度与播放态完全以房主为准；进度条/播控按钮/点击切换另用 lockViewerControls() 锁死。
      */
     hotkey: !readonly,
     gesture: !readonly,
+    fastForward: !readonly,
     /*
      * 移动端全屏自动横屏（Artplayer 内置插件，桌面端会自动跳过）：
      * - 原生全屏（Android Chrome）→ screen.orientation.lock('landscape')
@@ -443,7 +509,7 @@ function createPlayer(url: string) {
   player = new Artplayer(options)
   // ::cue 只能作用在 video 元素上，加个 class 让字号规则精确命中
   player.video.classList.add('anime-player__video')
-  if (readonly) lockProgress(player)
+  if (readonly) lockViewerControls(player)
 
   // 进全屏时视频还没有尺寸（房主暂停在 0:00）→ 等 metadata 到了再让插件判断一次
   player.on('fullscreenWeb', (on: boolean) => {
@@ -521,6 +587,11 @@ function createPlayer(url: string) {
     }
   })
 
+  player.on('video:playing', () => {
+    retryCount = 0
+    hint.value = ''
+  })
+
   player.on('video:timeupdate', () => {
     if (!player) return
     ensureSubtitleMode()
@@ -528,6 +599,20 @@ function createPlayer(url: string) {
     emit('timeupdate', player.currentTime)
   })
   player.on('play', () => {
+    if (props.controlled) {
+      // 观众模式兜底：拦截耳机按键/媒体键/脚本触发的本地起播，强制对齐房主状态
+      if (!applyingHostPause && props.paused && player) {
+        applyingHostPause = true
+        try {
+          player.pause()
+        } finally {
+          applyingHostPause = false
+        }
+        return
+      }
+      autoplayBlocked.value = false
+      return
+    }
     /*
      * 忽略「非用户发起」的自动播放：用户手动暂停后，缓冲就绪时浏览器可能自己 play。
      *
@@ -541,40 +626,62 @@ function createPlayer(url: string) {
     if (player && !suppressSyncEmit) emit('play', player.currentTime)
   })
 
-  // 用户一按下就解除暂停标记（说明见模块级 clearUserPaused）
-  elRef.value?.addEventListener('pointerdown', clearUserPaused, true)
+  // 房主/单人模式：用户一按下就解除暂停标记；观众模式不响应本地点击解暂停
+  if (!readonly) {
+    elRef.value?.addEventListener('pointerdown', clearUserPaused, true)
+  }
   player.on('pause', () => {
+    if (props.controlled) {
+      // 观众模式兜底：房主正在播放时禁止观众通过媒体键/原生控件暂停
+      if (!applyingHostPause && !props.paused && player && !player.video.ended) {
+        applyingHostPause = true
+        try {
+          const r = player.play?.()
+          if (r && typeof (r as Promise<void>).catch === 'function') {
+            ;(r as Promise<void>).catch(() => {
+              autoplayBlocked.value = true
+            })
+          }
+        } finally {
+          applyingHostPause = false
+        }
+      }
+      return
+    }
     userPaused = true
     if (player && !suppressSyncEmit) emit('pause', player.currentTime)
   })
   player.on('seek', () => {
+    if (props.controlled) return
     if (player && !suppressSyncEmit) emit('seek', player.currentTime)
   })
 
   // 字幕：把 <track> 挂到播放器自己的 video 上（换源重建播放器后会再挂一次）
   attachSubtitles()
 
-  player.on('error', () => {
+  // 监听原生 video:error（已关闭 Artplayer 内置 5 连重连），单次错误按指数退避重建，防止重试风暴
+  player.on('video:error', () => {
     emit('error')
     if (!props.autoRetry || !props.url) {
       hint.value = '播放失败：请更换数据源重试'
       return
     }
+    if (retryTimer) return
     if (retryCount >= MAX_RETRY) {
       hint.value = '长时间缓冲不足，请换源或等下载完成'
       return
     }
     retryCount += 1
     pendingSeek = Math.max(pendingSeek, player?.currentTime || 0)
-    hint.value = `缓冲中，正在重试（${retryCount}/${MAX_RETRY}）…`
-    if (retryTimer) clearTimeout(retryTimer)
+    const delayMs = Math.min(8000, Math.round(2000 * Math.pow(1.5, retryCount - 1)))
+    hint.value = `缓冲中，${(delayMs / 1000).toFixed(0)}s 后重试（${retryCount}/${MAX_RETRY}）…`
     retryTimer = setTimeout(() => {
       retryTimer = null
       const base = props.url
       if (!base) return
       const sep = base.includes('?') ? '&' : '?'
       createPlayer(`${base}${sep}_r=${retryCount}`)
-    }, 2000)
+    }, delayMs)
   })
 }
 
@@ -599,18 +706,33 @@ function seekTo(time: number) {
 
 function setPaused(paused: boolean) {
   if (!player) return
-  if (paused) {
-    userPaused = true
-    if (!player.video.paused) player.pause()
-  } else {
-    userPaused = false
-    // 已在播放时不重复调 play()，避免每 8s 心跳产生无谓调用
-    if (!player.video.paused && !player.video.ended) return
-    // play() 返回 promise，seek 缓冲 / 自动播放策略下可能 reject，需兜住
-    const r = player.play?.()
-    if (r && typeof (r as Promise<void>).catch === 'function') {
-      ;(r as Promise<void>).catch(() => {})
+  applyingHostPause = true
+  try {
+    if (paused) {
+      userPaused = true
+      autoplayBlocked.value = false
+      if (!player.video.paused) player.pause()
+    } else {
+      userPaused = false
+      // 已在播放时不重复调 play()，避免每 8s 心跳产生无谓调用
+      if (!player.video.paused && !player.video.ended) {
+        autoplayBlocked.value = false
+        return
+      }
+      // play() 返回 promise，seek 缓冲 / 自动播放策略下可能 reject，需兜住
+      const r = player.play?.()
+      if (r && typeof (r as Promise<void>).then === 'function') {
+        ;(r as Promise<void>)
+          .then(() => {
+            autoplayBlocked.value = false
+          })
+          .catch(() => {
+            if (props.controlled) autoplayBlocked.value = true
+          })
+      }
     }
+  } finally {
+    applyingHostPause = false
   }
 }
 
@@ -666,6 +788,18 @@ watch(
   },
 )
 
+// 房主转让（观众 → 房主）时重建播放器并保留当前进度与播放态，立即解锁全部播控
+watch(
+  () => props.controlled,
+  () => {
+    if (!props.url || !player) return
+    pendingSeek = Math.max(pendingSeek, player.currentTime || 0)
+    resumePlayAfterSwitch = !player.video.paused
+    suppressSyncEmit = true
+    createPlayer(props.url)
+  },
+)
+
 onMounted(() => {
   applyCueStyle()
   if (props.url) createPlayer(props.url)
@@ -688,10 +822,38 @@ defineExpose({ seekTo, setPaused, setPlaybackRate, getPlaybackRate, getPlayer, c
   background: #000;
   border: 1px solid rgba(104, 198, 189, 0.15);
 
+  &__stage {
+    position: relative;
+    width: 100%;
+  }
+
   &__el {
     width: 100%;
     aspect-ratio: 16 / 9;
     max-height: 70vh;
+  }
+
+  &__sync-overlay {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 30;
+    padding: 10px 20px;
+    border-radius: 999px;
+    border: 1px solid var(--primary-color);
+    background: rgba(15, 20, 28, 0.82);
+    color: var(--primary-color);
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+    transition: background-color 0.2s, transform 0.2s;
+
+    &:hover {
+      background: rgba(15, 20, 28, 0.94);
+      transform: translate(-50%, -50%) scale(1.03);
+    }
   }
 
   &__hint {

@@ -11,16 +11,47 @@ set -euo pipefail
 # 保证「装依赖」和「跑服务」是同一个 node。
 export PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH}"
 
+DEPLOY_ENV=${DEPLOY_ENV:-production}
+case "$DEPLOY_ENV" in
+  production)
+    DEFAULT_APP_DIR=/www/wwwroot/anime-chat
+    DEFAULT_DEPLOY_ROOT=/www/wwwroot/.anime-chat-deploy
+    DEFAULT_KEEP_RELEASES=5
+    DEFAULT_SERVICE=anime-chat-server
+    DEFAULT_HEALTH_URL=http://127.0.0.1:3000/api/health
+    DEFAULT_AUTO_STOP_AFTER=""
+    DEFAULT_STOP_TEST_AFTER_PROD=true
+    PNPM_INSTALL_FLAGS=(--frozen-lockfile)
+    ;;
+  test)
+    DEFAULT_APP_DIR=/www/wwwroot/anime-chat-test
+    DEFAULT_DEPLOY_ROOT=/www/wwwroot/.anime-chat-test-deploy
+    DEFAULT_KEEP_RELEASES=2
+    DEFAULT_SERVICE=anime-chat-server-test
+    DEFAULT_HEALTH_URL=http://127.0.0.1:3001/api/health
+    DEFAULT_AUTO_STOP_AFTER=6h
+    DEFAULT_STOP_TEST_AFTER_PROD=false
+    # 测试环境仅装运行依赖，借助 pnpm 全局硬链接省出 ~80MB 磁盘与安装时间
+    PNPM_INSTALL_FLAGS=(--frozen-lockfile --prod)
+    ;;
+  *)
+    printf '\033[31m✗ 不支持的 DEPLOY_ENV=%s（仅支持 production / test）\033[0m\n' "$DEPLOY_ENV" >&2
+    exit 1
+    ;;
+esac
+
 PKG=${1:?用法: remote-deploy.sh <tar包> <commit> [APP_DIR]}
 COMMIT=${2:-unknown}
-APP_DIR=${3:-/www/wwwroot/anime-chat}
+APP_DIR=${3:-$DEFAULT_APP_DIR}
 
-DEPLOY_ROOT=/www/wwwroot/.anime-chat-deploy
+DEPLOY_ROOT=${DEPLOY_ROOT:-$DEFAULT_DEPLOY_ROOT}
 RELEASES="$DEPLOY_ROOT/releases"
-KEEP_RELEASES=5
-SERVICE=anime-chat-server
-HEALTH_URL=http://127.0.0.1:3000/api/health
+KEEP_RELEASES=${KEEP_RELEASES:-$DEFAULT_KEEP_RELEASES}
+SERVICE=${SERVICE:-$DEFAULT_SERVICE}
+HEALTH_URL=${HEALTH_URL:-$DEFAULT_HEALTH_URL}
 HEALTH_TIMEOUT=45
+AUTO_STOP_AFTER=${AUTO_STOP_AFTER:-$DEFAULT_AUTO_STOP_AFTER}
+STOP_TEST_AFTER_PROD_DEPLOY=${STOP_TEST_AFTER_PROD_DEPLOY:-$DEFAULT_STOP_TEST_AFTER_PROD}
 
 STAMP=$(date +%Y%m%d-%H%M%S)
 RELEASE="$RELEASES/$STAMP-$COMMIT"
@@ -58,9 +89,11 @@ if [ -f "$APP_DIR/server/pnpm-lock.yaml" ]; then
 fi
 NEW_LOCK=$(sha256sum "$STAGE/server/pnpm-lock.yaml" | cut -d' ' -f1)
 NEED_INSTALL=false
-[ "$OLD_LOCK" != "$NEW_LOCK" ] && NEED_INSTALL=true
+if [ "$OLD_LOCK" != "$NEW_LOCK" ] || [ ! -d "$APP_DIR/server/node_modules" ]; then
+  NEED_INSTALL=true
+fi
 
-log "发布 commit ${COMMIT}（备份目录：${RELEASE}）"
+log "发布 [${DEPLOY_ENV}] commit ${COMMIT}（服务：${SERVICE}，备份目录：${RELEASE}）"
 
 # ---------- 1. 备份 ----------
 if [ -d "$APP_DIR/client/dist" ]; then
@@ -88,7 +121,7 @@ if [ "$NEED_INSTALL" = true ]; then
     restore_lock
     die "服务器上找不到 pnpm，无法安装依赖（线上未变更）"
   fi
-  if ! (cd "$APP_DIR/server" && "$PNPM" install --frozen-lockfile); then
+  if ! (cd "$APP_DIR/server" && "$PNPM" install "${PNPM_INSTALL_FLAGS[@]}"); then
     restore_lock
     die "依赖安装失败，已恢复 lock 文件（线上未变更）"
   fi
@@ -149,17 +182,20 @@ wait_healthy() {
 
 rollback() {
   warn "回滚到发布前版本"
+  if [ ! -d "$RELEASE/server-dist" ]; then
+    warn "无历史备份可回滚（首次部署失败），停止 $SERVICE 以便排查：journalctl -u $SERVICE -n 200 --no-pager"
+    systemctl stop "$SERVICE" 2>/dev/null || true
+    return 0
+  fi
   if [ -d "$RELEASE/client-dist" ]; then
     rm -rf "$APP_DIR/client/dist"
     cp -a "$RELEASE/client-dist" "$APP_DIR/client/dist"
   fi
-  if [ -d "$RELEASE/server-dist" ]; then
-    rm -rf "$APP_DIR/server/dist"
-    cp -a "$RELEASE/server-dist" "$APP_DIR/server/dist"
-  fi
+  rm -rf "$APP_DIR/server/dist"
+  cp -a "$RELEASE/server-dist" "$APP_DIR/server/dist"
   restore_lock
   if [ "$NEED_INSTALL" = true ] && [ -n "$PNPM" ]; then
-    (cd "$APP_DIR/server" && "$PNPM" install --frozen-lockfile) ||
+    (cd "$APP_DIR/server" && "$PNPM" install "${PNPM_INSTALL_FLAGS[@]}") ||
       warn "回滚时依赖安装失败，请人工处理"
   fi
   systemctl restart "$SERVICE" || true
@@ -183,11 +219,40 @@ else
   die "健康检查未通过（$HEALTH_TIMEOUT 秒），已回滚"
 fi
 
+# ---------- 4.5 按需休眠 / 生产发布后自动释放测试服 ----------
+if [ "$DEPLOY_ENV" = "test" ]; then
+  AUTO_STOP_UNIT="${SERVICE}-autostop"
+  systemctl stop "${AUTO_STOP_UNIT}.timer" 2>/dev/null || true
+  systemctl reset-failed "${AUTO_STOP_UNIT}.timer" "${AUTO_STOP_UNIT}.service" 2>/dev/null || true
+  case "${AUTO_STOP_AFTER,,}" in
+    ""|0|off|false|none)
+      log "已禁用测试服自动休眠（验收后可手工执行：systemctl stop ${SERVICE}）"
+      ;;
+    *)
+      if command -v systemd-run >/dev/null 2>&1 && \
+         systemd-run --unit="$AUTO_STOP_UNIT" --on-active="$AUTO_STOP_AFTER" \
+           --description="Auto-stop ${SERVICE} after ${AUTO_STOP_AFTER} to save 2C2G RAM" \
+           /bin/systemctl stop "$SERVICE" >/dev/null 2>&1; then
+        log "已安排 ${AUTO_STOP_AFTER} 后自动停机 ${SERVICE}（取消：systemctl stop ${AUTO_STOP_UNIT}.timer）"
+      else
+        warn "自动停机定时器注册失败（不影响本次部署），验收后可手工执行：systemctl stop ${SERVICE}"
+      fi
+      ;;
+  esac
+elif [ "$DEPLOY_ENV" = "production" ] && [ "$STOP_TEST_AFTER_PROD_DEPLOY" = "true" ]; then
+  systemctl stop anime-chat-server-test-autostop.timer 2>/dev/null || true
+  systemctl reset-failed anime-chat-server-test-autostop.timer anime-chat-server-test-autostop.service 2>/dev/null || true
+  if systemctl is-active --quiet anime-chat-server-test 2>/dev/null; then
+    log "生产发布成功，自动停掉测试服务 anime-chat-server-test 以释放内存"
+    systemctl stop anime-chat-server-test || warn "停止 anime-chat-server-test 失败（不影响生产）"
+  fi
+fi
+
 # ---------- 5. 收尾 ----------
 cat >"$DEPLOY_ROOT/last-deploy.json" <<EOF
-{"commit":"$COMMIT","time":"$(date -Is)","release":"$RELEASE","service":"$SERVICE"}
+{"env":"$DEPLOY_ENV","commit":"$COMMIT","time":"$(date -Is)","release":"$RELEASE","service":"$SERVICE"}
 EOF
-echo "$(date -Is) commit=$COMMIT release=$RELEASE" >>"$DEPLOY_ROOT/history.log"
+echo "$(date -Is) env=$DEPLOY_ENV commit=$COMMIT release=$RELEASE" >>"$DEPLOY_ROOT/history.log"
 
 # 只保留最近 KEEP_RELEASES 份备份
 COUNT=$(find "$RELEASES" -mindepth 1 -maxdepth 1 -type d | wc -l)

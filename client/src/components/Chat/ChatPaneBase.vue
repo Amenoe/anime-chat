@@ -178,6 +178,7 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '@/utils/notify'
 import type { ChatMessage } from '@/stores/types'
 import type { OnlineMember } from '@/stores/modules/room'
 import { Picture, Microphone } from '@element-plus/icons-vue'
@@ -427,11 +428,11 @@ function removeEditorImage(id: string) {
 
 async function addImageFile(file: File) {
   if (!file.type.startsWith('image/')) {
-    ElNotification({ type: 'warning', title: '只能发送图片文件' })
+    notify({ type: 'warning', title: '只能发送图片文件' })
     return
   }
   if (editorImages.size >= MAX_IMAGES) {
-    ElNotification({ type: 'warning', title: `一次最多添加 ${MAX_IMAGES} 张图片` })
+    notify({ type: 'warning', title: `一次最多添加 ${MAX_IMAGES} 张图片` })
     return
   }
   try {
@@ -442,7 +443,7 @@ async function addImageFile(file: File) {
     editorImages.set(id, { blob, previewUrl })
     insertEditorImage(id, previewUrl)
   } catch (err: any) {
-    ElNotification({
+    notify({
       type: 'error',
       title: '图片处理失败',
       message: err?.message || '请换一张图片重试',
@@ -558,7 +559,7 @@ async function toggleRecording() {
   if (!props.connected || sending.value || recordStarting.value) return
   if (!canRecord()) {
     // 非安全上下文（http + 非 localhost）拿不到 mediaDevices，这是浏览器限制
-    ElNotification({
+    notify({
       type: 'warning',
       title: '当前环境不支持录音',
       message: '语音需要 HTTPS 或 localhost 环境，并允许麦克风权限',
@@ -593,7 +594,7 @@ async function toggleRecording() {
     recordStream?.getTracks().forEach((track) => track.stop())
     recordStream = null
     recorder = null
-    ElNotification({
+    notify({
       type: 'error',
       title: '无法录音',
       message: '请允许麦克风权限后重试',
@@ -633,7 +634,7 @@ function finishRecording() {
   const blob = new Blob(chunks, { type: recorded.mimeType || 'audio/webm' })
   if (!blob.size) return
   if (pending.value.length >= MAX_PENDING_AUDIO) {
-    ElNotification({ type: 'warning', title: `待发送语音最多 ${MAX_PENDING_AUDIO} 条` })
+    notify({ type: 'warning', title: `待发送语音最多 ${MAX_PENDING_AUDIO} 条` })
     return
   }
   pending.value.push({
@@ -685,7 +686,7 @@ function togglePendingAudio(item: PendingAudio) {
     .catch(() => {
       pendingAudio = null
       pendingAudioId.value = ''
-      ElNotification({ type: 'error', title: '试听失败' })
+      notify({ type: 'error', title: '试听失败' })
     })
 }
 
@@ -700,7 +701,7 @@ function audioExtOf(mime: string) {
 
 async function doSend() {
   if (!props.connected) {
-    ElNotification({ type: 'warning', title: '聊天服务未连接' })
+    notify({ type: 'warning', title: '聊天服务未连接' })
     return
   }
   const text = editorText.value.trim()
@@ -742,7 +743,7 @@ async function doSend() {
       sending.value = false
     }
     if (failed) {
-      ElNotification({
+      notify({
         type: 'error',
         title: '部分附件发送失败',
         message: `${failed} 个附件未发出，仍保留在输入区`,
@@ -812,7 +813,7 @@ function toggleVoice(item: ChatMessage) {
     })
     .catch(() => {
       messageAudio = null
-      ElNotification({ type: 'error', title: '语音播放失败' })
+      notify({ type: 'error', title: '语音播放失败' })
     })
 }
 

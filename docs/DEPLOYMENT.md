@@ -221,7 +221,7 @@ curl -fsS http://127.0.0.1:3000/api/health   # 预期 200，status: "ok", databa
 线上真实配置（宝塔站点、HTTPS 证书、`/api/` 关闭缓冲、`/socket.io/` Upgrade、`/api/bgm*` 转发至 Cloudflare Worker `bgmapi.rainmory.xyz`）已版本化在仓库中，**直接参照 [`../scripts/deploy/README.md`](../scripts/deploy/README.md)**（`scripts/deploy/nginx/anime-chat.conf`、`anime-chat-locations.inc`、`bangumi-proxy/_worker.js`）：
 
 - 宝塔下共享 location 片段**必须使用 `.inc` 后缀**（`.conf` 会被主配置 `include *.conf` 当顶层文件加载而报错）。
-- `/api/` 必须配置 `proxy_buffering off; proxy_request_buffering off; proxy_read_timeout 300s;`（SSE 与视频流必需）。
+- `/api/` **必须显式配置 `proxy_cache off;`** + `proxy_buffering off; proxy_request_buffering off; proxy_read_timeout 300s;`：宝塔全局 `/www/server/nginx/conf/proxy.conf` 默认含 `proxy_cache cache_one;`，若未在 `/api/` 显式关闭，Nginx 会剥离客户端 `Range` 头导致 `/api/playback/sessions/:id/stream` 退化为全量 `200 OK`（非 `faststart` MP4 黑屏 + 流量放大数倍）。
 - `/socket.io/` 必须配置 `Upgrade` / `Connection "upgrade"` 与长超时（3600s）。
 
 ---
@@ -289,10 +289,13 @@ tar czf /var/backups/minio_$(date +%F).tar.gz /srv/minio
 
 ### 11.1 流水线阶段
 
-- **触发**：push `main` → 构建 + E2E + 生产部署；PR → 仅构建 + E2E；支持手动 `workflow_dispatch`。
-- **`build` job**（Node 24 + pnpm 10）：前端 `type-check` / `lint` / `build-only`（分步便于定位日志）；后端 `tsc --noEmit` / `CI=true pnpm test` / `nest build`；检查产物不携带 `*.node` 原生二进制（防 glibc 2.32 不兼容）；上传 dist artifact。
+- **触发**：
+  - push `test` → 构建（`client/.env.test`）+ E2E + **按需拉起测试环境**（`:8080` / `anime-chat-server-test`，默认 6h 后自动停机）；
+  - push `main` → 构建（`client/.env.production`）+ E2E + 生产部署（成功后顺手停掉测试服释放内存）；
+  - PR（`main` / `test`）→ 仅构建 + E2E；支持手动 `workflow_dispatch` 指定 `target` 与 `auto_stop_after`。
+- **`build` job**（Node 24 + pnpm 10）：按目标环境选 `build-only:test` 或 `build-only`；前端 `type-check` / `lint` / 构建；后端 `tsc --noEmit` / `CI=true pnpm test` / `nest build`；检查产物不携带 `*.node` 原生二进制（防 glibc 2.32 不兼容）；上传 dist artifact。
 - **`e2e` job**（`needs: build`，挂载 `mysql:8.0` 容器）：导入 `docs/schema.sql`，启服等 `GET /api/health` 200，依次运行 `auth-e2e.mjs`、`admin-e2e.mjs`、`core-e2e.mjs`；任一失败阻断部署。
-- **`deploy` job**（`needs: [build, e2e]`）：`deploy.sh` 打包上传 → `remote-deploy.sh` 备份旧 dist 到 `/www/wwwroot/.anime-chat-deploy/releases/<时间>-<commit>/`（保留近 5 份）→ 仅当 `pnpm-lock.yaml` 变化时在服务器重装依赖 → 原子 `mv` 切换 dist → `systemctl restart anime-chat-server` → 45s 内探测 `GET /api/health` 返回 `200`，失败则自动回滚。
+- **`deploy_test` / `deploy` job**（`needs: [build, e2e]`）：`deploy.sh` 打包上传 → `remote-deploy.sh` 备份旧 dist → 仅当 `pnpm-lock.yaml` 变化或首次无 `node_modules` 时重装依赖 → 原子 `mv` 切换 dist → 重启对应 systemd 服务 → 45s 内探测 `/api/health` 返回 `200`，失败则自动回滚。
 
 ### 11.2 Secrets 与密钥
 
@@ -336,3 +339,104 @@ curl -fsS http://127.0.0.1:3000/api/health   # 预期 200
 ```
 
 也可直接在 `/admin` →「系统状态与配置」查看实时健康状态、MySQL 延迟与媒体目录占用。
+
+---
+
+## 12. 测试环境部署（`test` 分支，2C2G 按需轻量模式）
+
+在单台 2C2G 机器上通过**重组件共享 + 数据逻辑隔离 + 按需启停**运行测试环境：验收期间仅新增 1 个受限的 NestJS 进程（~110 MB RSS），其余时间自动停机占 **0 MB 内存 / 0% CPU**。
+
+| 项 | 生产环境（`main`） | 测试环境（`test`） |
+| --- | --- | --- |
+| 访问地址 | `https://www.rainmory.xyz` | `http://8.130.120.172:8080`（阿里云安全组放行 `8080`） |
+| 代码目录 | `/www/wwwroot/anime-chat` | `/www/wwwroot/anime-chat-test` |
+| 后端服务 / 端口 | `anime-chat-server`（`127.0.0.1:3000`） | `anime-chat-server-test`（`127.0.0.1:3001`，**不设开机自启**） |
+| 数据库 | `anime_chat`（账号 `anime`） | `anime_chat_test`（同 MySQL 实例，独立账号 `anime_test`） |
+| MinIO / `anime-ai` / qB | 独立运行 | 复用 MinIO（独立桶 `anime-chat-test`）与 `anime-ai:8013`；qB 默认 `QB_ENABLED=false` |
+| HLS 缓存目录 | `/tmp/anime-chat-hls`（3 GB / 24h） | `/tmp/anime-chat-hls-test`（512 MB / 2h，避免清理误删生产缓存） |
+| 备份目录 / 份数 | `/www/wwwroot/.anime-chat-deploy`（5 份） | `/www/wwwroot/.anime-chat-test-deploy`（2 份） |
+
+### 12.1 首次服务器初始化（一次性）
+
+```bash
+# 1) 创建测试目录与日志目录权限
+mkdir -p /www/wwwroot/anime-chat-test/{client,server} /var/log/anime-chat
+chown -R anime:anime /var/log/anime-chat
+
+# 2) MySQL 新建隔离测试库与专属账号（仅授权 anime_chat_test，绝不影响生产库）
+mysql -h127.0.0.1 -uroot -p -e "
+CREATE DATABASE IF NOT EXISTS anime_chat_test DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'anime_test'@'127.0.0.1' IDENTIFIED BY '<TEST_DB_PASS>';
+GRANT ALL PRIVILEGES ON anime_chat_test.* TO 'anime_test'@'127.0.0.1';
+FLUSH PRIVILEGES;
+"
+mysql -h127.0.0.1 -uanime_test -p'<TEST_DB_PASS>' anime_chat_test < /www/wwwroot/anime-chat/docs/schema.sql
+
+# 3) MinIO 创建测试独立桶（复用现有 MinIO 容器）
+docker run --rm --network host \
+  -e MC_HOST_local="http://<MINIO_USER>:<MINIO_PASS>@127.0.0.1:9000" \
+  minio/mc mb --ignore-existing local/anime-chat-test
+
+# 4) 放置 Nginx 与 systemd 配置（均已版本化在 scripts/deploy/）
+#   - scripts/deploy/nginx/anime-chat.test.conf  → /www/server/panel/vhost/nginx/anime-chat.test.conf
+#   - scripts/deploy/systemd/anime-chat-server-test.service → /etc/systemd/system/anime-chat-server-test.service
+nginx -t && nginx -s reload
+systemctl daemon-reload
+# 注意：不要执行 systemctl enable anime-chat-server-test，保持按需拉起
+```
+
+在服务器创建 `/www/wwwroot/anime-chat-test/server/.env.test`（`chmod 600`，`chown anime:anime`，永不入库）：
+
+```env
+NODE_ENV=test
+HOST=127.0.0.1
+PORT=3001
+
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_USERNAME=anime_test
+DB_PASSWORD=<TEST_DB_PASS>
+DB_DATABASE=anime_chat_test
+
+JWT_SECRET=<独立64位hex>
+JWT_REFRESH_SECRET=<独立64位hex>
+JWT_ACCESS_EXPIRES_IN=2h
+JWT_REFRESH_EXPIRES_IN=30d
+
+MINIO_ENDPOINT=127.0.0.1
+MINIO_PORT=9000
+MINIO_USE_SSL=false
+MINIO_ACCESS_KEY=<MINIO_USER>
+MINIO_SECRET_KEY=<MINIO_PASS>
+MINIO_BUCKET=anime-chat-test
+MINIO_AVATAR_PREFIX=avatars
+
+QB_ENABLED=false
+PLAYBACK_VIDEO_ENCODER=libx264
+PLAYBACK_TRANSCODE_MAX_BITRATE=2M
+PLAYBACK_TRANSCODE_MAX_HEIGHT=720
+PLAYBACK_HLS_CACHE_DIR=/tmp/anime-chat-hls-test
+PLAYBACK_HLS_CACHE_TTL_HOURS=2
+PLAYBACK_HLS_CACHE_MAX_MB=512
+CHAT_MEDIA_TTL_DAYS=1
+
+AI_ENABLED=true
+AI_SERVICE_URL=http://127.0.0.1:8013
+AI_INTERNAL_TOKEN=<与anime-ai一致>
+AI_DAILY_QUOTA=0
+```
+
+> 阿里云安全组放行 `8080/TCP`（建议限制来源 IP）。`DB_SYNCHRONIZE` 默认在 `test` 下关闭，与生产一致走 `docs/schema.sql`；如测试库需要同步新表/列，先在 `anime_chat_test` 执行增量 ALTER。
+
+### 12.2 日常按需启停与验收流转
+
+- **自动拉起**：`git push origin test` 触发 CI 构建（`client/.env.test`）+ E2E + 部署并拉起 `anime-chat-server-test`，同时注册 `anime-chat-server-test-autostop.timer`（默认 **6 小时后自动停机**）。
+- **自动释放**：验证通过合入 `main` 并成功发布生产后，`remote-deploy.sh` 会自动停止 `anime-chat-server-test` 并取消定时器。
+- **手工控制**：
+
+```bash
+systemctl start anime-chat-server-test                 # 临时拉起测试服
+systemctl stop anime-chat-server-test                  # 验收完毕立即停机释放内存
+systemctl stop anime-chat-server-test-autostop.timer   # 取消本次自动休眠定时
+DEPLOY_ENV=test DEPLOY_HOST=8.130.120.172 bash scripts/deploy/deploy.sh  # 本地手工发布测试服
+```
