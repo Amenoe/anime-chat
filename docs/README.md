@@ -17,6 +17,7 @@
 | [`AI.md`](./AI.md) | AI 系统：调用链、SSE 协议、5 个工具、话题守卫、配额、RAG、评估、规划 | 改 AI 对话/检索 |
 | [`admin-roadmap.md`](./admin-roadmap.md) | 管理员功能路线与设计依据（已完成 / 剩余） | 改管理端 |
 | [`DEPLOYMENT.md`](./DEPLOYMENT.md) | 生产部署手册：2C2G 环境、swap、MySQL 调参、qB、ffmpeg、Nginx、systemd、CI/CD、验收与排错 | 部署/运维 |
+| [`test-reports/`](./test-reports/) | 每次 `test` 分支提测的专属验收文档与浏览器实测报告（`YYYY-MM-DD-<sha>.md`） | `test` 提测 / 合入 `main` 前验收 |
 | [`schema.sql`](./schema.sql) | 全量表结构（生产建库依据，改实体后必须同步） | 改表 |
 | [`ai-interview-pitch.md`](./ai-interview-pitch.md) | AI 部分面试稿（**个人材料，非工程文档，AI 助手不必读**） | 面试准备 |
 
