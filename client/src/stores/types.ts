@@ -12,6 +12,7 @@ export interface ChatMessage {
   time: number
   nickname: string
   avatar?: string
+  role?: 'root' | 'user'
   /** 本地乐观消息，尚未被服务端确认 */
   pending?: boolean
 }
