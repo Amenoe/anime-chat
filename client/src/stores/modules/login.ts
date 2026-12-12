@@ -30,6 +30,9 @@ export const useLoginStore = defineStore('login', () => {
   const refreshTokenValue = ref('')
   const guestBootstrapping = ref(false)
   let guestInitPromise: Promise<boolean> | null = null
+  let syncUserPromise: Promise<IUserInfo | null> | null = null
+  let lastUserSyncAt = 0
+  const USER_SYNC_MIN_INTERVAL = 60_000
   /** 登录后自动回跳目标（如未登录打开放映室/点播室邀请链接） */
   const pendingRedirect = ref(sanitizeRedirect(sessionStorage.getItem(REDIRECT_STORAGE_KEY)))
   /** 递增信号：通知顶栏/移动端宿主弹出登录/切换账号框 */
@@ -139,7 +142,46 @@ export const useLoginStore = defineStore('login', () => {
     if (!value) throw new Error('缺少 refreshToken')
     const data = await refreshToken(value)
     setTokens(data)
+    // 刷新 token 时同步落盘最新 user（含 role 等权限变更），避免管理员赋权后仍沿用旧缓存
+    if (data.user) {
+      setUserInfo(data.user)
+      lastUserSyncAt = Date.now()
+    } else if (data.user_id) {
+      const latest = await getUserInfo(data.user_id, { silentError: true }).catch(() => null)
+      if (latest) {
+        setUserInfo(latest)
+        lastUserSyncAt = Date.now()
+      }
+    }
     return data
+  }
+
+  /**
+   * 静默向后端拉取当前用户的最新资料与角色权限。
+   * - 首屏刷新或切回页面时调用，解决「后台设为管理员后不重登权限不更新」；
+   * - 并发合并 + 60s 节流（`force = true` 可跳过节流）；失败静默不影响当前会话。
+   */
+  async function syncUserInfo(force = false): Promise<IUserInfo | null> {
+    const uid = userInfo.value?.user_id
+    if (!token.value || !uid) return null
+    if (!force && Date.now() - lastUserSyncAt < USER_SYNC_MIN_INTERVAL) {
+      return userInfo.value ?? null
+    }
+    if (syncUserPromise) return syncUserPromise
+    syncUserPromise = getUserInfo(uid, { silentError: true })
+      .then((latest) => {
+        if (latest && latest.user_id === userInfo.value?.user_id) {
+          setUserInfo(latest)
+          lastUserSyncAt = Date.now()
+          return latest
+        }
+        return userInfo.value ?? null
+      })
+      .catch(() => null)
+      .finally(() => {
+        syncUserPromise = null
+      })
+    return syncUserPromise
   }
 
   async function updateUserAction(id: string, data: Partial<IUserInfo> & { password?: string }) {
@@ -225,5 +267,6 @@ export const useLoginStore = defineStore('login', () => {
     logoutLocal,
     logoutAction,
     refreshAction,
+    syncUserInfo,
   }
 })

@@ -13,6 +13,7 @@
       :quality="activeQuality"
       :default-quality="defaultQuality"
       auto-retry
+      fit-container
       @timeupdate="onTimeUpdate"
       @play="onPlay"
       @pause="onPause"
@@ -121,7 +122,7 @@
       </div>
     </div>
 
-    <!-- 房主搜源抽屉 -->
+    <!-- 房主搜源抽屉（锁定当前房间番剧，禁止修改关键词切换番剧） -->
     <SourceDrawer
       v-if="isHost"
       v-model="sourceDrawerVisible"
@@ -130,10 +131,8 @@
       :creating="sourceCreating"
       :current-source-key="currentSourceKey"
       :title="drawerTitle"
-      :keyword="searchKeyword"
-      :default-keyword="animeTitle"
       @select="onSelectCandidate"
-      @search="onCustomSearch"
+      @retry="onRetrySearch"
       @closed="onDrawerClosed"
     />
 
@@ -218,7 +217,6 @@ const {
   sourceSearching,
   sourceCreating,
   searchRows,
-  searchKeyword,
   currentSourceKey,
   drawerTitle,
   sourceStatusText,
@@ -533,9 +531,9 @@ function onSelectCandidate(c: PlayCandidate) {
   void sourceSearch.selectCandidate(c)
 }
 
-function onCustomSearch(keyword: string) {
+function onRetrySearch() {
   if (!isHost.value) return
-  retrySearch(keyword)
+  retrySearch()
 }
 
 function onDrawerClosed() {
@@ -550,11 +548,14 @@ onBeforeUnmount(() => {
 
 <style scoped lang="less">
 .player-pane {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
 
   &__info {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -638,10 +639,11 @@ onBeforeUnmount(() => {
   }
 
   &__status {
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 12px 14px;
+    gap: 5px;
+    padding: 10px 12px;
     border-radius: 10px;
     background: var(--aside-bg-color);
     border: 1px solid rgba(104, 198, 189, 0.12);
@@ -689,14 +691,14 @@ onBeforeUnmount(() => {
   }
 
   &__placeholder {
+    flex: 1;
     display: flex;
     align-items: center;
     justify-content: center;
     text-align: center;
     padding: 0 24px;
     box-sizing: border-box;
-    aspect-ratio: 16 / 9;
-    min-height: 220px;
+    min-height: 240px;
     border-radius: 10px;
     background: #000;
     color: var(--font-unactive-color);
@@ -772,7 +774,15 @@ onBeforeUnmount(() => {
 
 @media (max-width: 768px) {
   .player-pane {
+    flex: none;
     gap: 0;
+
+    &__placeholder {
+      flex: none;
+      aspect-ratio: 16 / 9;
+      min-height: 200px;
+      border-radius: 0;
+    }
 
     &__info {
       padding: 6px 10px;

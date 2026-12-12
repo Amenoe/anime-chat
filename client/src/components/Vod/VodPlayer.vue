@@ -5,18 +5,22 @@
       <div class="vod-player__bar">
         <el-input
           v-model="manualUri"
+          size="small"
           class="vod-player__uri"
           clearable
           placeholder="粘贴磁力 / 直链（magnet:、http 的 mp4 / m3u8 / .torrent）"
           :disabled="creating"
           @keyup.enter="playManual"
         />
-        <el-button type="primary" :loading="creating" @click="playManual">播放</el-button>
+        <el-button size="small" type="primary" :loading="creating" @click="playManual">
+          播放
+        </el-button>
       </div>
 
       <div class="vod-player__search">
         <el-input
           v-model="keyword"
+          size="small"
           class="vod-player__keyword"
           clearable
           placeholder="搜资源：番剧名 / 关键词"
@@ -24,13 +28,14 @@
         />
         <el-input-number
           v-model="episodeSort"
+          size="small"
           class="vod-player__ep"
           :min="0"
           :max="9999"
           :controls="false"
           placeholder="集"
         />
-        <el-button :loading="searching" @click="search">搜源</el-button>
+        <el-button size="small" :loading="searching" @click="search">搜源</el-button>
         <span class="vod-player__hint">搜索使用「个人中心 → 数据源」里启用的站点</span>
       </div>
 
@@ -74,6 +79,7 @@
         :quality="activeQuality"
         :default-quality="defaultQuality"
         auto-retry
+        fit-container
         @timeupdate="onTimeUpdate"
         @play="onPlay"
         @pause="onPause"
@@ -496,15 +502,18 @@ onBeforeUnmount(() => {
 @accent: var(--primary-color);
 
 .vod-player {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 
   &__bar,
   &__search {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     flex-wrap: wrap;
   }
 
@@ -529,6 +538,7 @@ onBeforeUnmount(() => {
   }
 
   &__follow {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -549,14 +559,15 @@ onBeforeUnmount(() => {
   }
 
   &__hits {
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 10px 12px;
+    padding: 8px 12px;
     border-radius: 10px;
     background: var(--aside-bg-color);
     border: 1px solid rgba(104, 198, 189, 0.12);
-    max-height: 220px;
+    max-height: 170px;
     overflow-y: auto;
   }
 
@@ -569,14 +580,18 @@ onBeforeUnmount(() => {
   }
 
   &__stage {
+    flex: 1;
+    min-height: 240px;
+    display: flex;
+    flex-direction: column;
     border-radius: 12px;
     overflow: hidden;
   }
 
   &__placeholder {
+    flex: 1;
     width: 100%;
-    aspect-ratio: 16 / 9;
-    max-height: 62vh;
+    min-height: 240px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -617,6 +632,7 @@ onBeforeUnmount(() => {
   }
 
   &__status {
+    flex-shrink: 0;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -652,6 +668,7 @@ onBeforeUnmount(() => {
   }
 
   &__progress {
+    flex-shrink: 0;
     :deep(.el-progress-bar__outer) {
       background: rgba(104, 198, 189, 0.12);
     }
@@ -701,10 +718,24 @@ onBeforeUnmount(() => {
 
 @media (max-width: 768px) {
   .vod-player {
+    flex: none;
+
     &__keyword,
     &__uri {
       min-width: 100%;
       max-width: none;
+    }
+
+    &__stage {
+      flex: none;
+      min-height: 0;
+    }
+
+    &__placeholder {
+      flex: none;
+      min-height: 200px;
+      aspect-ratio: 16 / 9;
+      max-height: 50vh;
     }
   }
 }

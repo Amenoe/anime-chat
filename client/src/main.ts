@@ -5,6 +5,7 @@ import router from './router'
 import pinia, { setupRouter } from './stores'
 import { useLoginStore } from './stores/modules/login'
 import { useTheme } from './composables/useTheme'
+import { initFocusModality } from './utils/focus-modality'
 import { initTrack, vTrack } from './utils/track'
 
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
@@ -24,19 +25,23 @@ import 'element-plus/es/components/message/style/css'
 
 // 挂载前同步主题：<html data-theme> 决定走哪套颜色令牌
 useTheme().initTheme()
+// 区分键盘导航与鼠标点击焦点，避免 Windows 上点击残留多余 focus border
+initFocusModality()
 
 async function bootstrap() {
   const app = createApp(App)
   app.use(pinia)
   setupRouter()
 
-  // 首屏无本地登录态时静默分配随机游客账号，确保 AI / 追番 / 放映室开箱即用
+  // 首屏无本地登录态时静默分配随机游客账号；已有登录态时后台静默同步最新权限（如刚被设为管理员）
   const loginStore = useLoginStore()
   if (!loginStore.token) {
     await Promise.race([
       loginStore.ensureGuestLogin(),
       new Promise<void>((resolve) => window.setTimeout(resolve, 5000)),
     ])
+  } else {
+    void loginStore.syncUserInfo(true)
   }
 
   app.use(router)
