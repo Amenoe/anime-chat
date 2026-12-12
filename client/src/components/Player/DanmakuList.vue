@@ -4,6 +4,7 @@
     direction="rtl"
     :size="drawerSize"
     :title="`弹幕 · ${items.length} 条`"
+    append-to-body
     class="danmaku-drawer"
     destroy-on-close
   >

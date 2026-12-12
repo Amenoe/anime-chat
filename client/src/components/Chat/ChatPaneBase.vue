@@ -377,7 +377,7 @@ const props = withDefaults(
     groupId: '',
     hostUserId: '',
     canTransferHost: false,
-    placeholder: '输入消息，Enter 发送（支持粘贴/拖拽图片与 GIF）',
+    placeholder: '输入消息或图片，Enter 发送',
     emptyText: '还没有消息，来说点什么吧',
   },
 )

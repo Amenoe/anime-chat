@@ -6,7 +6,7 @@
           v-model="searchText"
           class="search-input"
           clearable
-          placeholder="输入动漫名称，或直接选择排序/筛选条件搜索"
+          placeholder="搜索番剧名称"
           @keyup.enter="onSearch"
           @clear="onClear"
         >
@@ -44,10 +44,6 @@
             重置
           </el-button>
         </div>
-
-        <p v-if="sortMode === 'date'" class="toolbar-hint">
-          「发布日期」接口无对应 sort，当前对已返回结果按放送日前端排序
-        </p>
       </div>
     </div>
 

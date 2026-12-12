@@ -124,8 +124,10 @@ const sliderStyle = computed(() => {
     height: 100%;
     text-decoration: none;
     color: inherit;
+    border-radius: 10px;
+    outline: none;
 
-    &:focus-visible {
+    :global(html[data-focus-mode='keyboard']) &:focus-visible {
       outline: 2px solid var(--primary-color);
       outline-offset: -2px;
     }

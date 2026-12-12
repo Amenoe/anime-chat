@@ -13,6 +13,7 @@
       :quality="activeQuality"
       :default-quality="defaultQuality"
       auto-retry
+      fit-container
       @timeupdate="onTimeUpdate"
       @play="onPlay"
       @pause="onPause"
@@ -96,18 +97,21 @@
         </span>
         <span v-if="currentQuality" class="player-pane__quality">{{ currentQuality }}</span>
       </div>
-      <div v-if="session" class="player-pane__status-line">
-        <span class="player-pane__tag">{{ statusLabel }}</span>
-        <span v-if="session.remuxRequired" class="player-pane__tag">{{
+      <div v-if="showSessionLine" class="player-pane__status-line">
+        <span v-if="statusLabel" class="player-pane__tag">{{ statusLabel }}</span>
+        <span v-if="session?.remuxRequired" class="player-pane__tag">{{
           session.directRemuxSupported ? '原画直出' : '转封装'
         }}</span>
-        <span v-if="!isStreamSession" class="player-pane__meta-text">{{ progressText }}</span>
-        <span v-if="session.fileName" class="player-pane__file" :title="session.fileName">
-          {{ session.fileName }}
+        <span v-if="session && !isStreamSession" class="player-pane__meta-text">{{
+          progressText
+        }}</span>
+        <span v-if="displaySourceName" class="player-pane__file" :title="displaySourceName">
+          {{ displaySourceName }}
         </span>
-        <span v-if="session.errorMessage" class="player-pane__err">
+        <span v-if="session?.errorMessage" class="player-pane__err">
           {{ session.errorMessage }}
         </span>
+        <span v-if="sourceStatusText" class="player-pane__status-text">{{ sourceStatusText }}</span>
       </div>
       <el-progress
         v-if="session && !isStreamSession && progressPercent < 100"
@@ -116,12 +120,9 @@
         :stroke-width="6"
         :show-text="false"
       />
-      <div v-if="sourceStatusText" class="player-pane__status-line">
-        <span class="player-pane__status-text">{{ sourceStatusText }}</span>
-      </div>
     </div>
 
-    <!-- 房主搜源抽屉 -->
+    <!-- 房主搜源抽屉（锁定当前房间番剧，禁止修改关键词切换番剧） -->
     <SourceDrawer
       v-if="isHost"
       v-model="sourceDrawerVisible"
@@ -130,10 +131,8 @@
       :creating="sourceCreating"
       :current-source-key="currentSourceKey"
       :title="drawerTitle"
-      :keyword="searchKeyword"
-      :default-keyword="animeTitle"
       @select="onSelectCandidate"
-      @search="onCustomSearch"
+      @retry="onRetrySearch"
       @closed="onDrawerClosed"
     />
 
@@ -218,7 +217,6 @@ const {
   sourceSearching,
   sourceCreating,
   searchRows,
-  searchKeyword,
   currentSourceKey,
   drawerTitle,
   sourceStatusText,
@@ -326,16 +324,40 @@ const progressPercent = computed(() =>
 )
 
 const statusLabel = computed(() => {
+  const st = session.value?.status || ''
+  if (!st) return ''
+  // 在线流媒体 ready 即正常播放态，不显示容易误解的「已完成」标签
+  if (isStreamSession.value && st === 'ready') return ''
   const map: Record<string, string> = {
-    created: '已创建',
-    fetching: '获取种子信息',
+    created: '准备中',
+    fetching: '解析中',
     downloading: '下载中',
     playable: '可播放',
-    ready: '已完成',
+    ready: '已就绪',
     failed: '失败',
   }
-  return map[session.value?.status || ''] || session.value?.status || '-'
+  return map[st] || st
 })
+
+const displaySourceName = computed(() => {
+  if (session.value?.fileName) return session.value.fileName
+  if (sourceSearch.currentSourceLabel.value) return sourceSearch.currentSourceLabel.value
+  if (playbackState.value?.session_id || playbackState.value?.stream_url) {
+    return playbackState.value?.title || ''
+  }
+  return ''
+})
+
+const showSessionLine = computed(() =>
+  Boolean(
+    statusLabel.value ||
+      session.value?.remuxRequired ||
+      (session.value && !isStreamSession.value) ||
+      displaySourceName.value ||
+      session.value?.errorMessage ||
+      sourceStatusText.value,
+  ),
+)
 
 const progressText = computed(() => {
   const s = session.value
@@ -533,9 +555,9 @@ function onSelectCandidate(c: PlayCandidate) {
   void sourceSearch.selectCandidate(c)
 }
 
-function onCustomSearch(keyword: string) {
+function onRetrySearch() {
   if (!isHost.value) return
-  retrySearch(keyword)
+  retrySearch()
 }
 
 function onDrawerClosed() {
@@ -550,11 +572,14 @@ onBeforeUnmount(() => {
 
 <style scoped lang="less">
 .player-pane {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
 
   &__info {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -638,10 +663,11 @@ onBeforeUnmount(() => {
   }
 
   &__status {
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 12px 14px;
+    gap: 5px;
+    padding: 10px 12px;
     border-radius: 10px;
     background: var(--aside-bg-color);
     border: 1px solid rgba(104, 198, 189, 0.12);
@@ -689,14 +715,14 @@ onBeforeUnmount(() => {
   }
 
   &__placeholder {
+    flex: 1;
     display: flex;
     align-items: center;
     justify-content: center;
     text-align: center;
     padding: 0 24px;
     box-sizing: border-box;
-    aspect-ratio: 16 / 9;
-    min-height: 220px;
+    min-height: 240px;
     border-radius: 10px;
     background: #000;
     color: var(--font-unactive-color);
@@ -772,7 +798,15 @@ onBeforeUnmount(() => {
 
 @media (max-width: 768px) {
   .player-pane {
+    flex: none;
     gap: 0;
+
+    &__placeholder {
+      flex: none;
+      aspect-ratio: 16 / 9;
+      min-height: 200px;
+      border-radius: 0;
+    }
 
     &__info {
       padding: 6px 10px;

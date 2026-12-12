@@ -84,7 +84,7 @@
           </div>
         </div>
         <p v-if="!loading && !stickers.length" class="sticker-panel__tip">
-          点击「+ 添加」上传本地图片/GIF，或在聊天图片上点击「存为表情」收藏
+          点击「+ 添加」上传表情，或右键聊天图片收藏
         </p>
       </div>
 
