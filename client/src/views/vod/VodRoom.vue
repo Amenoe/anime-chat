@@ -109,6 +109,20 @@ watch(
   },
 )
 
+watch(
+  () => vodStore.kickedNotice,
+  (kicked) => {
+    if (!kicked) return
+    notify({
+      type: 'error',
+      title: kicked.action === 'banned' ? '账号已被封禁' : '你已被移出点播室',
+      message: kicked.reason ? `原因：${kicked.reason}` : '如有疑问请联系管理员',
+    })
+    vodStore.clearKickedNotice()
+    router.replace('/vod')
+  },
+)
+
 onBeforeUnmount(() => {
   vodStore.leaveRoom()
 })

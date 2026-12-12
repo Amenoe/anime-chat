@@ -51,5 +51,6 @@ import { AdminReviewService } from './admin-review.service';
     AdminReviewService,
     AdminConfigService,
   ],
+  exports: [AdminUserService],
 })
 export class AdminModule {}

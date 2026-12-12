@@ -369,6 +369,52 @@ html[data-theme='dark'] .el-empty,
 }
 
 /*
+ * Element Plus 图片预览（el-image-viewer）默认以 --el-text-color-regular 做按钮底色、#fff 做图标色；
+ * 暗色主题下 --el-text-color-regular 为 #fff，会导致缩放/旋转/关闭按钮「白底白字」完全不可见。
+ * 统一覆写为深色毛玻璃底 + 白色清晰图标，亮/暗主题均保持高对比度。
+ */
+.el-image-viewer__actions,
+.el-image-viewer__close,
+.el-image-viewer__prev,
+.el-image-viewer__next {
+  background-color: rgba(24, 26, 38, 0.82) !important;
+  color: #fff !important;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px);
+}
+
+.el-image-viewer__actions__inner {
+  color: #fff !important;
+
+  .el-icon {
+    color: #fff !important;
+    transition: color 0.15s ease, transform 0.15s ease;
+
+    &:hover {
+      color: var(--primary-color) !important;
+      transform: scale(1.1);
+    }
+  }
+}
+
+.el-image-viewer__close,
+.el-image-viewer__prev,
+.el-image-viewer__next {
+  .el-icon {
+    color: #fff !important;
+  }
+
+  &:hover {
+    background-color: rgba(24, 26, 38, 0.96) !important;
+    color: var(--primary-color) !important;
+
+    .el-icon {
+      color: var(--primary-color) !important;
+    }
+  }
+}
+
+/*
  * 骨架屏：首页/搜索页共用。
  * 底色与高光都走主题令牌（--skeleton-base / --skeleton-shine），
  * 暗色与亮色不需要各写一套。

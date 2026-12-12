@@ -16,6 +16,7 @@ declare module '@vue/runtime-core' {
     AvatarCropDialog: typeof import('./../components/AvatarCrop/AvatarCropDialog.vue')['default']
     ChatPane: typeof import('./../components/Room/ChatPane.vue')['default']
     ChatPaneBase: typeof import('./../components/Chat/ChatPaneBase.vue')['default']
+    ChatUserContextMenu: typeof import('./../components/Chat/ChatUserContextMenu.vue')['default']
     DanmakuList: typeof import('./../components/Player/DanmakuList.vue')['default']
     ElAlert: typeof import('element-plus/es')['ElAlert']
     ElAvatar: typeof import('element-plus/es')['ElAvatar']
@@ -38,6 +39,7 @@ declare module '@vue/runtime-core' {
     ElInputNumber: typeof import('element-plus/es')['ElInputNumber']
     ElOption: typeof import('element-plus/es')['ElOption']
     ElPagination: typeof import('element-plus/es')['ElPagination']
+    ElPopover: typeof import('element-plus/es')['ElPopover']
     ElProgress: typeof import('element-plus/es')['ElProgress']
     ElRadioButton: typeof import('element-plus/es')['ElRadioButton']
     ElRadioGroup: typeof import('element-plus/es')['ElRadioGroup']
@@ -57,6 +59,7 @@ declare module '@vue/runtime-core' {
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SourceDrawer: typeof import('./../components/Room/SourceDrawer.vue')['default']
+    StickerPopover: typeof import('./../components/Chat/StickerPopover.vue')['default']
     VodChatPane: typeof import('./../components/Vod/VodChatPane.vue')['default']
     VodPlayer: typeof import('./../components/Vod/VodPlayer.vue')['default']
   }

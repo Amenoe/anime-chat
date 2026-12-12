@@ -3,6 +3,9 @@
     :messages="messages"
     :online-users="onlineUsers"
     :connected="connected"
+    :group-id="groupId"
+    :host-user-id="hostUserId"
+    :self-mute="selfMute"
     empty-text="还没有人说话，打个招呼吧"
     placeholder="聊天室消息，Enter 发送"
     @send="onSend"
@@ -24,6 +27,9 @@ const vodStore = useVodStore()
 const messages = computed(() => vodStore.messages)
 const connected = computed(() => vodStore.connected)
 const onlineUsers = computed(() => vodStore.onlineUsers)
+const groupId = computed(() => vodStore.group?.group_id || '')
+const hostUserId = computed(() => vodStore.group?.host_user_id || '')
+const selfMute = computed(() => vodStore.selfMute)
 
 function onSend(text: string) {
   vodStore.sendMessage(text)

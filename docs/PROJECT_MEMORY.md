@@ -41,7 +41,7 @@
 - **播放与聊天**：流媒体 Range 代理、BT 磁力边下边播（qBittorrent）、mkv/HEVC 走 HLS 分片按需转码、内嵌字幕 ASS→VTT（双语合并、字号四档 `60/80/100/120%`）；聊天支持微信式内嵌图片与语音气泡（本地磁盘 + TTL 清理）。
 - **AI 助手**：`/ai` 对话与全局悬浮球 `AiFab`（SSE）、5 个工具（Bangumi + Qdrant `hybrid` RAG + TMDB 分集）、推荐卡片「一起看 / +想看」、用户追番口味标签注入、每日配额、fail-open 话题守卫。
 - **管理端与埋点**：统一 `track_event` 事件流（`v-track` + 后端 `ai.chat`）；`/admin` 五大 Tab（数据看板 / 用户管理 / AI 会话审阅 / 埋点明细与 CSV 导出 / 系统状态与配置白名单热改）；`GET /api/health` + `GET /api/admin/system/health` + 巡检脚本 `scripts/ops/health-check.mjs`。
-- **工程门禁**：`schema.sql` 共 **15 张表**可空库幂等建表；后端 13 套 65 个 Jest 单元测试 + 3 套真实 MySQL E2E（`e2e:auth` 39 / `e2e:admin` 60 / `e2e:core` 20）全部接入 CI 门禁。
+- **工程门禁**：`schema.sql` 共 **16 张表**可空库幂等建表；后端 19 套 107 个 Jest 单元测试 + 3 套真实 MySQL E2E（`e2e:auth` 39 / `e2e:admin` 60 / `e2e:core` 20）全部接入 CI 门禁。
 
 ### 待办 / 待触发
 
@@ -77,6 +77,12 @@
 ## 4. 关键修复与踩坑记录（按时间倒序）
 
 > 保留**根因、解决方案与可复用教训**；已被后续迭代取代的中间过程已合并精简。
+
+### 2026-12-12 · 聊天室 GIF 动图、预览按钮修复、管理员权控与 QQ 风格表情包收藏
+- **GIF 动图与拖拽发送**：`compressImage` 识别 `image/gif` 时直通保留动画帧（上限 5MB）不再经 Canvas 静态化，`ChatPaneBase` 按 `blob.type` 推导扩展名上传并补齐输入框拖拽发图。
+- **修复图片放大预览按钮不可见**：Element Plus `el-image-viewer` 用 `--el-text-color-regular`（暗色主题为 `#fff`）做按钮底色导致白底白字；在 `app.less` 统一覆写为深色毛玻璃底 + 清晰白色图标。
+- **聊天室管理员权控（右键头像）**：新增 `RoomModerationService`（随 `destroyRoom` 回收房间级禁言/踢出状态）与 JWT 鉴权接口 `POST /api/chat/rooms/:groupId/moderate`；`root` 拥有全站封禁（复用 `AdminUserService.setBanned` 写审计并全房踢出）与任意房间禁言/踢出/转让房主权，房主拥有本房禁言/踢出/转让房主权；`ChatGateway` 补齐进房与发言的封禁/禁言/防重入拦截；前端消息头像与在线头像右键弹出 `ChatUserContextMenu`，支持禁言倒计时锁输入与被踢出跳转提示。
+- **图片压缩收藏为表情包（`user_sticker`）**：新增 `user_sticker` 表与永久目录 `server/uploads/stickers`（按 SHA-256 去重、单用户上限 60 个，删号/清游客由 `AccountCleanupService.purge` 级联清理）；`CHAT_MEDIA_URL_RE` 允许直接发送 `/api/chat/stickers/...` 零二次上传；前端输入框图片按钮替换为 QQ 风格 `StickerPopover`（收藏表情网格 + `+` 本地添加 + 管理删除 + 常用 Emoji），聊天图片气泡支持悬停角标与右键「收藏为表情」（经 `compressSticker` 压缩，静图 ≤360px/120KB WebP、GIF 保留动图 ≤2MB）。
 
 ### 2026-12-02 · 2C2G 多人点播卡顿深度优化：HEVC fMP4 零转码直出 + Jellyfin 式连续单进程转码 + 哈希共享 LRU 缓存
 - **两轮线上根因定位（`ecs.e-c1m1.large`）**：① 初版逐片冷启 1080p HEVC-10bit 软转在 2C 持续满载 ~8 分钟后退化至 7.5–8.9s/片；② 切画质时旧 `source` 后台预转码滞留 `prefetchQueue`，每 5 片抢占单核槽位 25–31s，触发前端 `10.ts` 30s TTFB 超时；本机实测 2C2G 上 60%~70% CPU 耗在 HEVC-10bit 软解码，`ultrafast` 仅提速 ~15%，而 `-c:v copy -tag:v hvc1` 整集 24 分钟 fMP4 HLS 封装仅需 **2.67 秒**（0 CPU）。
