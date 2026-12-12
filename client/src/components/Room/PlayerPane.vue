@@ -105,8 +105,8 @@
         <span v-if="session && !isStreamSession" class="player-pane__meta-text">{{
           progressText
         }}</span>
-        <span v-if="session?.fileName" class="player-pane__file" :title="session.fileName">
-          {{ session.fileName }}
+        <span v-if="displaySourceName" class="player-pane__file" :title="displaySourceName">
+          {{ displaySourceName }}
         </span>
         <span v-if="session?.errorMessage" class="player-pane__err">
           {{ session.errorMessage }}
@@ -339,12 +339,21 @@ const statusLabel = computed(() => {
   return map[st] || st
 })
 
+const displaySourceName = computed(() => {
+  if (session.value?.fileName) return session.value.fileName
+  if (sourceSearch.currentSourceLabel.value) return sourceSearch.currentSourceLabel.value
+  if (playbackState.value?.session_id || playbackState.value?.stream_url) {
+    return playbackState.value?.title || ''
+  }
+  return ''
+})
+
 const showSessionLine = computed(() =>
   Boolean(
     statusLabel.value ||
       session.value?.remuxRequired ||
       (session.value && !isStreamSession.value) ||
-      session.value?.fileName ||
+      displaySourceName.value ||
       session.value?.errorMessage ||
       sourceStatusText.value,
   ),
