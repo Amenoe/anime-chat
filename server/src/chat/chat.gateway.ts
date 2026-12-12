@@ -23,6 +23,7 @@ import {
 import {
   AddGroupDto,
   GroupMessageDto,
+  GroupMessageReplyView,
   GroupMessageView,
   JoinRoomDto,
   OnlineMemberView,
@@ -184,31 +185,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return;
     }
 
-    const userIds = [...new Set(messageList.map((m) => m.user_id))];
-    const users = userIds.length
-      ? await this.userRepository.find({
-          where: userIds.map((user_id) => ({ user_id })),
-        })
-      : [];
-    const userMap = new Map(users.map((u) => [u.user_id, u]));
-
-    const views: GroupMessageView[] = messageList
-      .map((item) => {
-        const user = userMap.get(item.user_id);
-        return {
-          id: item.id,
-          group_id: item.group_id,
-          user_id: item.user_id,
-          message: item.message,
-          message_type: item.message_type,
-          time: Number(item.time),
-          nickname: user?.nickname || '未知用户',
-          avatar: user?.avatar,
-          role: (user?.role === 'root' ? 'root' : 'user') as 'root' | 'user',
-        };
-      })
-      .reverse();
-
+    const views = await this.buildMessageViews(messageList.reverse());
     client.emit('chatData', views);
   }
 
@@ -321,6 +298,39 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         });
       }
 
+      // 校验同房间被回复消息（防止跨房引用泄漏或写入无效引用）
+      const rawReplyToId =
+        typeof payload.reply_to_id === 'string'
+          ? payload.reply_to_id.trim()
+          : '';
+      let resolvedReplyToId: string | null = null;
+      let replyToView: GroupMessageReplyView | null = null;
+      if (rawReplyToId && rawReplyToId.length <= 36) {
+        const targetMsg = await this.groupMessageRepository.findOne({
+          where: { id: rawReplyToId, group_id: roomId },
+        });
+        if (targetMsg) {
+          resolvedReplyToId = targetMsg.id;
+          let targetNickname = '未知用户';
+          if (targetMsg.user_id === user.user_id) {
+            targetNickname = user.nickname || '未知用户';
+          } else {
+            const targetUser = await this.userRepository
+              .createQueryBuilder('u')
+              .where('u.user_id = :uid', { uid: targetMsg.user_id })
+              .getOne();
+            targetNickname = targetUser?.nickname || '未知用户';
+          }
+          replyToView = {
+            id: targetMsg.id,
+            user_id: targetMsg.user_id,
+            nickname: targetNickname,
+            message: targetMsg.message,
+            message_type: targetMsg.message_type,
+          };
+        }
+      }
+
       const now = Date.now();
       // create + save，确保 uuid 主键由 TypeORM 生成
       const entity = this.groupMessageRepository.create({
@@ -328,6 +338,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         user_id: user.user_id,
         message: text,
         message_type: messageType,
+        reply_to_id: resolvedReplyToId,
         // bigint 列用字符串写入更稳
         time: now as any,
       });
@@ -343,6 +354,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         nickname: user.nickname,
         avatar: user.avatar,
         role: user.role === 'root' ? 'root' : 'user',
+        reply_to_id: resolvedReplyToId,
+        reply_to: replyToView,
       };
 
       const eventBody = {
@@ -1120,7 +1133,45 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
     if (!messages.length) return [];
 
-    const userIds = [...new Set(messages.map((m) => m.user_id))];
+    return this.buildMessageViews(messages.reverse());
+  }
+
+  /** 批量组装消息视图（含发送者信息与同房被回复消息摘要，避免 N+1） */
+  private async buildMessageViews(
+    messages: GroupMessage[],
+  ): Promise<GroupMessageView[]> {
+    if (!messages.length) return [];
+
+    const msgMap = new Map<string, GroupMessage>(
+      messages.map((m) => [m.id, m]),
+    );
+    const missingReplyIds = [
+      ...new Set(
+        messages
+          .map((m) => m.reply_to_id)
+          .filter((id): id is string => Boolean(id) && !msgMap.has(id)),
+      ),
+    ];
+
+    if (missingReplyIds.length) {
+      const extraReplies = await this.groupMessageRepository.find({
+        where: missingReplyIds.map((id) => ({ id })),
+      });
+      for (const m of extraReplies) {
+        msgMap.set(m.id, m);
+      }
+    }
+
+    const userIdSet = new Set<string>();
+    for (const m of messages) {
+      if (m.user_id) userIdSet.add(m.user_id);
+      if (m.reply_to_id) {
+        const ref = msgMap.get(m.reply_to_id);
+        if (ref?.user_id) userIdSet.add(ref.user_id);
+      }
+    }
+
+    const userIds = Array.from(userIdSet);
     const users = userIds.length
       ? await this.userRepository.find({
           where: userIds.map((user_id) => ({ user_id })),
@@ -1128,22 +1179,46 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       : [];
     const userMap = new Map(users.map((u) => [u.user_id, u]));
 
-    return messages
-      .map((item) => {
-        const user = userMap.get(item.user_id);
-        return {
-          id: item.id,
-          group_id: item.group_id,
-          user_id: item.user_id,
-          message: item.message,
-          message_type: item.message_type,
-          time: Number(item.time),
-          nickname: user?.nickname || '未知用户',
-          avatar: user?.avatar,
-          role: (user?.role === 'root' ? 'root' : 'user') as 'root' | 'user',
-        };
-      })
-      .reverse();
+    return messages.map((item) => {
+      const user = userMap.get(item.user_id);
+      let replyTo: GroupMessageReplyView | null = null;
+      if (item.reply_to_id) {
+        const ref = msgMap.get(item.reply_to_id);
+        if (ref && ref.group_id === item.group_id) {
+          const refUser = userMap.get(ref.user_id);
+          replyTo = {
+            id: ref.id,
+            user_id: ref.user_id,
+            nickname: refUser?.nickname || '未知用户',
+            message: ref.message,
+            message_type: ref.message_type,
+          };
+        } else {
+          replyTo = {
+            id: item.reply_to_id,
+            user_id: '',
+            nickname: '',
+            message: '原消息已不可用',
+            message_type: 'text',
+            deleted: true,
+          };
+        }
+      }
+
+      return {
+        id: item.id,
+        group_id: item.group_id,
+        user_id: item.user_id,
+        message: item.message,
+        message_type: item.message_type,
+        time: Number(item.time),
+        nickname: user?.nickname || '未知用户',
+        avatar: user?.avatar,
+        role: (user?.role === 'root' ? 'root' : 'user') as 'root' | 'user',
+        reply_to_id: item.reply_to_id ?? null,
+        reply_to: replyTo,
+      };
+    });
   }
 
   /** 进房/建房时写入成员映射，播放流鉴权（findOwned）依赖它 */

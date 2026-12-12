@@ -199,6 +199,7 @@ Body：`{ "status": 0 | 1 }`
 | `DELETE /api/chat/stickers/:id` — JWT | 删除本人收藏的表情并同步清理 `server/uploads/stickers` 对应文件 |
 | `GET /api/chat/stickers/:filename` — **公开无需 JWT** | 只读返回收藏表情文件，带不可变长期缓存 |
 | `POST /api/chat/rooms/:groupId/moderate` — JWT | 聊天室管理操作：`{ targetUserId, action: 'mute' \| 'unmute' \| 'kick' \| 'ban' \| 'transfer_host', durationMinutes?, reason? }`。`root` 管理员可在任意房间对非 `root` 执行全部操作（`ban` 复用 `AdminUserService.setBanned` 写审计并立即全房踢出）；房主仅限本房对普通成员执行 `mute` / `unmute` / `kick` / `transfer_host`（放映室）。Socket 同步下发定向 `room:moderated`、广播 `roomNotice` 与带 `role / is_host / is_muted` 的 `activeGroupUser` |
+| Socket `groupMessage` / `chatData` / `joinRoom` | 发送群消息支持可选字段 `reply_to_id`（仅限同房间有效消息 ID，跨房或无效 ID 自动忽略防泄漏）；广播与历史回包均附带 `reply_to_id` 与服务端批量拼装的 `reply_to` 摘要 `{ id, user_id, nickname, message, message_type, deleted? }` |
 
 ### 3.3 Bangumi 聚合接口（公开无需 JWT）
 
