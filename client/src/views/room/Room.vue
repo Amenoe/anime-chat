@@ -168,10 +168,11 @@ onBeforeUnmount(() => {
   &__left {
     flex: 1;
     min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    padding: 20px;
-    overflow-y: auto;
+    padding: 14px 18px;
+    overflow: hidden;
   }
 
   &__right {
@@ -221,6 +222,12 @@ onBeforeUnmount(() => {
   }
 }
 
+@media (max-height: 620px) and (min-width: 769px) {
+  .room-page__left {
+    overflow-y: auto;
+  }
+}
+
 @media (max-width: 768px) {
   .room-page {
     flex-direction: column;
@@ -231,6 +238,7 @@ onBeforeUnmount(() => {
       flex: none;
       padding: 0;
       width: 100%;
+      overflow: visible;
     }
 
     &__right {

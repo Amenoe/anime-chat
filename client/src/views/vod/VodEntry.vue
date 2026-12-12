@@ -2,10 +2,7 @@
   <div class="page vod-entry">
     <div class="vod-entry__card">
       <h2 class="vod-entry__title">点播室</h2>
-      <p class="vod-entry__desc">
-        建一个自己的点播室，把邀请链接发给朋友：房主选源、所有人同步观看，右边是房间聊天。
-        没有弹幕，也不绑定番剧 —— 想临时一起看点什么就用它。
-      </p>
+      <p class="vod-entry__desc">创建一个属于你的点播室，邀请朋友们一起看</p>
 
       <template v-if="!isLogin">
         <el-button type="primary" @click="loginStore.requestLogin('/vod')">立即登录</el-button>

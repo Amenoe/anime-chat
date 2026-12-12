@@ -138,8 +138,19 @@ const onMqChange = (e: MediaQueryListEvent | MediaQueryList) => {
   isMobile.value = e.matches
   asideVisible.value = !e.matches
 }
-onMounted(() => mq.addEventListener('change', onMqChange))
-onUnmounted(() => mq.removeEventListener('change', onMqChange))
+const onVisibilityChange = () => {
+  if (document.visibilityState === 'visible' && loginStore.token) {
+    void loginStore.syncUserInfo()
+  }
+}
+onMounted(() => {
+  mq.addEventListener('change', onMqChange)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+onUnmounted(() => {
+  mq.removeEventListener('change', onMqChange)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
 </script>
 <style lang="less">
 @import '~styles/app';

@@ -144,6 +144,48 @@ body {
   --df-radius: 24px;
 }
 
+/*
+ * 跨平台焦点环兼容（Windows Chrome/Edge 指针点击常对 a/button/Element Plus 触发器误亮矩形 outline）：
+ * - 非键盘导航模式下屏蔽点击残留的默认焦点边框（文本输入框保留自身边框高亮）；
+ * - 键盘导航模式（按下 Tab/方向键，html[data-focus-mode='keyboard']）保留清晰的主题色焦点环。
+ */
+html:not([data-focus-mode='keyboard']) {
+  a:focus,
+  a:focus-visible,
+  button:focus,
+  button:focus-visible,
+  [tabindex]:focus,
+  [tabindex]:focus-visible,
+  .el-tooltip__trigger:focus,
+  .el-tooltip__trigger:focus-visible,
+  .el-dropdown:focus,
+  .el-dropdown:focus-visible,
+  .el-tabs__item:focus,
+  .el-tabs__item:focus-visible,
+  .el-button:focus,
+  .el-button:focus-visible,
+  .el-avatar:focus,
+  .el-avatar:focus-visible {
+    outline: none !important;
+  }
+
+  /* Element Plus 按钮/下拉等在 Windows 下点击后残留的默认 focus 边框同步收敛 */
+  .el-button:focus:not(:hover):not(:active) {
+    box-shadow: none;
+  }
+}
+
+html[data-focus-mode='keyboard'] {
+  a:focus-visible,
+  button:focus-visible,
+  [tabindex]:focus-visible,
+  .el-tooltip__trigger:focus-visible,
+  .el-tabs__item:focus-visible {
+    outline: 2px solid var(--primary-color);
+    outline-offset: 2px;
+  }
+}
+
 #app {
   position: relative;
   width: 100%;

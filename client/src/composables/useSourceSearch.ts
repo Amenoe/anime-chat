@@ -172,12 +172,9 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
     return sourceSearching.value ? `${base}（搜索中）` : base
   })
 
+  /** 仅表达动态选源/切源状态；线路名由 PlayerPane 单一展示，避免与 session.fileName 重复 */
   const sourceStatusText = computed(() => {
     if (autoStatus.value) return autoStatus.value
-    if (currentSourceLabel.value) return `当前源 · ${currentSourceLabel.value}`
-    if (hasActiveSource.value && playbackState.value?.title) {
-      return `播放中 · ${playbackState.value.title}`
-    }
     if (sourceSearching.value) return '正在搜索可用线路…'
     return ''
   })
@@ -284,7 +281,7 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
     if (!autoMode.value || !isHost.value) return
     const gen = ++autoPlayGen
     const label = c.title || c.channel || c.sourceName || '线路'
-    autoStatus.value = `正在尝试 · ${label}`
+    autoStatus.value = '正在连接线路…'
     autoPlayingUri.value = c.uri
     currentSourceLabel.value = label
 
@@ -294,7 +291,7 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
     if (!ok) {
       clearCurrentSource()
       autoPlayingUri.value = ''
-      autoStatus.value = `失败 · ${label}，尝试下一路…`
+      autoStatus.value = '线路不可用，切换下一路…'
       void drainAutoQueue()
       return
     }
@@ -305,7 +302,7 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
       if (gen !== autoPlayGen) return
       if (autoPlayingUri.value === c.uri) {
         clearCurrentSource()
-        autoStatus.value = `超时 · ${label}，尝试下一路…`
+        autoStatus.value = '线路超时，切换下一路…'
         autoPlayingUri.value = ''
         void drainAutoQueue()
       }
@@ -315,8 +312,7 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
   function onPlayerError() {
     if (!autoMode.value || !isHost.value) return
     if (!autoPlayingUri.value) return
-    const label = currentSourceLabel.value || '当前源'
-    autoStatus.value = `播放失败 · ${label}，尝试下一路…`
+    autoStatus.value = '播放失败，切换下一路…'
     clearCurrentSource()
     autoPlayingUri.value = ''
     clearPlayWatch()

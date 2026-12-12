@@ -182,9 +182,7 @@
         <div v-if="!hasPassword && !guestBannerDismissed" class="guest-banner">
           <div class="guest-banner__body">
             <el-icon class="guest-banner__icon"><WarningFilled /></el-icon>
-            <span>
-              当前为随机分配的游客账号，尚未设置密码；清理浏览器缓存后将无法找回追番与房间记录。
-            </span>
+            <span>当前为游客账号，设置密码后可防止记录丢失。</span>
           </div>
           <div class="guest-banner__ops">
             <button type="button" class="guest-banner__cta" @click="switchTab('update')">
@@ -411,7 +409,6 @@
             <div class="bento-card">
               <div class="bento-card__head">
                 <h2 class="bento-card__title">修改资料与密码</h2>
-                <span class="bento-card__hint">用户名、昵称与密码均可按需单独修改</span>
               </div>
 
               <div class="avatar-upload">
@@ -426,15 +423,13 @@
                   >
                     <el-button type="primary" :loading="uploading">选择头像</el-button>
                   </el-upload>
-                  <p class="avatar-upload__tip">
-                    支持 jpg / png / gif / webp（原图≤5MB）；裁剪后上传为正方形头像
-                  </p>
+                  <p class="avatar-upload__tip">支持 jpg / png / gif / webp，不超过 5MB</p>
                 </div>
               </div>
 
               <div v-if="!hasPassword" class="guest-form-tip">
                 <el-icon class="guest-form-tip__icon"><Key /></el-icon>
-                <span>设置自定义用户名与密码后，即可在任意设备登录并保留当前追番与对话记录。</span>
+                <span>设置用户名和密码后，可在其他设备登录并保留记录。</span>
               </div>
 
               <el-form

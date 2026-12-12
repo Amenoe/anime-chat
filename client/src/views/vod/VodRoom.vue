@@ -14,13 +14,6 @@
             <el-button size="small" text @click="leave">退出房间</el-button>
           </div>
         </header>
-        <p class="vod-room__desc">
-          {{
-            isHost
-              ? '你选的源会同步给房间成员；离开房间会解散它。'
-              : '播放进度跟随房主，右侧是房间聊天。'
-          }}
-        </p>
         <VodPlayer />
       </div>
 
@@ -148,18 +141,20 @@ onBeforeUnmount(() => {
   &__left {
     flex: 1;
     min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding: 20px;
-    overflow-y: auto;
+    gap: 8px;
+    padding: 14px 18px;
+    overflow: hidden;
   }
 
   &__head {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
     flex-wrap: wrap;
   }
 
@@ -167,7 +162,7 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 20px;
+    font-size: 18px;
     font-weight: 700;
     padding-left: 10px;
     border-left: 4px solid var(--primary-color);
@@ -190,12 +185,6 @@ onBeforeUnmount(() => {
     background: rgba(104, 198, 189, 0.1);
   }
 
-  &__desc {
-    margin: 0;
-    font-size: 12px;
-    color: var(--font-unactive-color);
-  }
-
   &__right {
     width: 360px;
     flex-shrink: 0;
@@ -203,6 +192,12 @@ onBeforeUnmount(() => {
     flex-direction: column;
     background: var(--aside-bg-color);
     border-left: 1px solid rgba(104, 198, 189, 0.12);
+  }
+}
+
+@media (max-height: 620px) and (min-width: 769px) {
+  .vod-room__left {
+    overflow-y: auto;
   }
 }
 
@@ -215,6 +210,7 @@ onBeforeUnmount(() => {
     &__left {
       flex: none;
       padding: 12px;
+      overflow: visible;
     }
 
     &__right {
