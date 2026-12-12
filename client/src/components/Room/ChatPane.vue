@@ -3,6 +3,10 @@
     :messages="messages"
     :online-users="onlineUsers"
     :connected="connected"
+    :group-id="groupId"
+    :host-user-id="hostUserId"
+    :self-mute="selfMute"
+    can-transfer-host
     empty-text="还没有消息，来说点什么吧"
     @send="onSend"
     @send-media="onSendMedia"
@@ -27,6 +31,9 @@ const router = useRouter()
 const messages = computed(() => roomStore.messages)
 const connected = computed(() => roomStore.connected)
 const onlineUsers = computed(() => roomStore.onlineUsers)
+const groupId = computed(() => roomStore.group?.group_id || '')
+const hostUserId = computed(() => roomStore.group?.host_user_id || '')
+const selfMute = computed(() => roomStore.selfMute)
 
 function onSend(text: string) {
   if (!connected.value) {

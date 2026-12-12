@@ -93,7 +93,17 @@ onMounted(async () => {
 
 watch(group, (val) => {
   if (!val && !joining.value) {
-    notify({ type: 'warning', title: '放映室已关闭' })
+    const kicked = roomStore.kickedNotice
+    if (kicked) {
+      notify({
+        type: 'error',
+        title: kicked.action === 'banned' ? '账号已被封禁' : '你已被移出放映室',
+        message: kicked.reason ? `原因：${kicked.reason}` : '如有疑问请联系管理员',
+      })
+      roomStore.clearKickedNotice()
+    } else {
+      notify({ type: 'warning', title: '放映室已关闭' })
+    }
     const animeId = homeStore.anime_id
     router.replace(animeId ? `/detail/${animeId}` : '/')
   }

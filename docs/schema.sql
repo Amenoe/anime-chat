@@ -272,3 +272,20 @@ CREATE TABLE IF NOT EXISTS `system_config` (
   `update_time` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
   PRIMARY KEY (`config_key`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ============================================================
+-- 16. user_sticker（用户收藏聊天表情包，永久存储、按内容哈希去重）
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `user_sticker` (
+  `id` char(36) NOT NULL,
+  `user_id` varchar(36) NOT NULL,
+  `url` varchar(512) NOT NULL,
+  `file_name` varchar(128) NOT NULL,
+  `mime_type` varchar(64) NOT NULL,
+  `size` int NOT NULL DEFAULT 0,
+  `content_hash` char(64) NOT NULL,
+  `create_time` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `IDX_user_sticker_user_hash` (`user_id`,`content_hash`),
+  KEY `IDX_user_sticker_user_time` (`user_id`,`create_time`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

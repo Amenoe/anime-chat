@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   ForbiddenException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -12,6 +13,7 @@ import { User } from '../user/entities/user.entity';
 import { CreateRoomDto } from './dto/create-room.dto';
 import { generateSeasonId } from '../utils/id';
 import { clampLimit, escapeLike } from '../core/utils/sql';
+import { RoomModerationService } from './room-moderation.service';
 
 export interface PlaybackStateView {
   group_id: string;
@@ -56,6 +58,8 @@ export class RoomService {
     private readonly groupUserMapRepository: Repository<GroupUserMap>,
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
+    @Optional()
+    private readonly roomModeration?: RoomModerationService,
   ) {}
 
   /** 新建私人点播室（anime_id=0、is_public=0，不进公开列表，凭邀请链接进入） */
@@ -281,5 +285,6 @@ export class RoomService {
     if (group) {
       await this.groupRepository.remove(group);
     }
+    this.roomModeration?.clearRoom(groupId);
   }
 }

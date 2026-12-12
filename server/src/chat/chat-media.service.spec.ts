@@ -31,6 +31,19 @@ describe('ChatMediaService', () => {
     expect(img.type).toBe('image');
     expect(CHAT_MEDIA_URL_RE.test(img.url)).toBe(true);
 
+    const gif = await service.save({
+      mimetype: 'image/gif',
+      buffer: Buffer.from('GIF89a'),
+    });
+    expect(gif.type).toBe('image');
+    expect(gif.url.endsWith('.gif')).toBe(true);
+    expect(CHAT_MEDIA_URL_RE.test(gif.url)).toBe(true);
+    expect(
+      CHAT_MEDIA_URL_RE.test(
+        '/api/chat/stickers/11111111-1111-4111-8111-111111111111.webp',
+      ),
+    ).toBe(true);
+
     const audio = await service.save({
       mimetype: 'audio/webm;codecs=opus',
       buffer: Buffer.from('fake-webm'),

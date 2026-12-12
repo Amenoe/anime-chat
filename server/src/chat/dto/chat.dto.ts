@@ -24,6 +24,17 @@ export interface GroupMessageView {
   time: number;
   nickname: string;
   avatar?: string;
+  role?: 'root' | 'user';
+}
+
+export interface OnlineMemberView {
+  user_id: string;
+  nickname: string;
+  avatar: string;
+  role: 'root' | 'user';
+  is_host: boolean;
+  is_muted: boolean;
+  muted_until: number | null;
 }
 
 /** joinRoom 进房 */
