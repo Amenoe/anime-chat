@@ -2,7 +2,7 @@ import { notify } from '@/utils/notify'
 import { defineStore } from 'pinia'
 import { io, type Socket } from 'socket.io-client'
 import { useLoginStore } from './login'
-import type { ChatMessage } from '../types'
+import type { ChatMessage, ChatReplyPreview } from '../types'
 import type { RoomGroup } from '@/api/room'
 
 export interface PlaybackState {
@@ -303,6 +303,7 @@ export const useRoomStore = defineStore('room', () => {
         m.pending &&
         m.user_id === msg.user_id &&
         m.message === msg.message &&
+        (m.reply_to_id || null) === (msg.reply_to_id || null) &&
         Math.abs(m.time - msg.time) < 60_000,
     )
     if (pendingIdx >= 0) {
@@ -443,7 +444,11 @@ export const useRoomStore = defineStore('room', () => {
     }
   }
 
-  function sendMessage(text: string, type: 'text' | 'image' | 'audio' = 'text') {
+  function sendMessage(
+    text: string,
+    type: 'text' | 'image' | 'audio' = 'text',
+    replyTo?: ChatReplyPreview | null,
+  ) {
     const content = text.trim()
     if (!content) return false
     if (!socket?.connected) {
@@ -461,6 +466,7 @@ export const useRoomStore = defineStore('room', () => {
     }
 
     const tempId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const replyToId = replyTo?.id || null
     const optimistic: ChatMessage = {
       id: tempId,
       group_id: group.value.group_id,
@@ -470,6 +476,8 @@ export const useRoomStore = defineStore('room', () => {
       time: Date.now(),
       nickname: user.nickname || user.username || '我',
       avatar: user.avatar,
+      reply_to_id: replyToId,
+      reply_to: replyTo || null,
       pending: true,
     }
     appendMessage(optimistic)
@@ -479,6 +487,7 @@ export const useRoomStore = defineStore('room', () => {
       user_id: user.user_id,
       message: content,
       message_type: type,
+      ...(replyToId ? { reply_to_id: replyToId } : {}),
     })
     return true
   }

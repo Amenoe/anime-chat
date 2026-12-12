@@ -18,6 +18,7 @@
 </template>
 
 <script setup lang="ts">
+import type { ChatReplyPreview } from '@/stores/types'
 import { useVodStore } from '@/stores/modules/vod'
 import ChatPaneBase from '@/components/Chat/ChatPaneBase.vue'
 
@@ -31,12 +32,12 @@ const groupId = computed(() => vodStore.group?.group_id || '')
 const hostUserId = computed(() => vodStore.group?.host_user_id || '')
 const selfMute = computed(() => vodStore.selfMute)
 
-function onSend(text: string) {
-  vodStore.sendMessage(text)
+function onSend(text: string, replyTo?: ChatReplyPreview | null) {
+  vodStore.sendMessage(text, 'text', replyTo)
 }
 
-function onSendMedia(message: string, type: 'image' | 'audio') {
-  vodStore.sendMessage(message, type)
+function onSendMedia(message: string, type: 'image' | 'audio', replyTo?: ChatReplyPreview | null) {
+  vodStore.sendMessage(message, type, replyTo)
 }
 </script>
 
