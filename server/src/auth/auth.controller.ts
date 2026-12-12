@@ -15,6 +15,7 @@ import { LoginDto } from './dto/login.dto';
 import { LogoutDto } from './dto/logout.dto';
 import { RefreshDto } from './dto/refresh.dto';
 import { GuestRateLimiter } from './guest-rate-limit';
+import { extractClientIp } from 'src/utils/ip';
 
 @Controller('auth')
 export class AuthController {
@@ -27,14 +28,9 @@ export class AuthController {
   @HttpCode(200)
   @Post('guest')
   async guest(@Req() req, @Headers('user-agent') userAgent?: string) {
-    const forwarded = req.headers?.['x-forwarded-for'];
-    const rawIp =
-      (Array.isArray(forwarded) ? forwarded[0] : forwarded) ||
-      req.ip ||
-      req.socket?.remoteAddress ||
-      '';
-    this.guestRateLimiter.consume(rawIp);
-    return await this.authService.createGuestSession(userAgent || '');
+    const clientIp = extractClientIp(req);
+    this.guestRateLimiter.consume(clientIp);
+    return await this.authService.createGuestSession(userAgent || '', clientIp);
   }
 
   /** 登录：Local 策略校验账号密码，成功签发 accessToken + refreshToken */
@@ -47,7 +43,11 @@ export class AuthController {
     @Headers('user-agent') userAgent?: string,
   ) {
     // req.user 来自 local.strategy；_body 走 ValidationPipe 约束字段
-    return await this.authService.login(req.user, userAgent || '');
+    return await this.authService.login(
+      req.user,
+      userAgent || '',
+      extractClientIp(req),
+    );
   }
 
   /** 刷新：用 refreshToken 换一对新 token（rotation，旧 refreshToken 立即作废） */
@@ -55,10 +55,15 @@ export class AuthController {
   @HttpCode(200)
   @Post('refresh')
   async refresh(
+    @Req() req,
     @Body() body: RefreshDto,
     @Headers('user-agent') userAgent?: string,
   ) {
-    return await this.authService.refresh(body.refreshToken, userAgent || '');
+    return await this.authService.refresh(
+      body.refreshToken,
+      userAgent || '',
+      extractClientIp(req),
+    );
   }
 
   /** 登出：吊销 refreshToken，使其无法再刷新 */

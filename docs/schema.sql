@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS `user` (
   `disabled_at` datetime DEFAULT NULL,
   `disabled_reason` varchar(255) NOT NULL DEFAULT '',
   `create_time` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  `register_ip` varchar(64) NOT NULL DEFAULT '' COMMENT '注册/建号时的客户端 IP',
+  `last_ip` varchar(64) NOT NULL DEFAULT '' COMMENT '最近一次登录或刷新会话的客户端 IP',
   `danmaku_settings` json DEFAULT NULL COMMENT '播放器弹幕偏好（JSON，字段随播放器升级变化）',
   PRIMARY KEY (`user_id`),
   UNIQUE KEY `IDX_user_username` (`username`)

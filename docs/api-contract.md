@@ -434,11 +434,11 @@ UPDATE `user` SET role = 'root' WHERE username = '你的用户名';
 ⚠️ **路由顺序**：`audit` 必须在 `:id` **之前**声明，否则 `/admin/users/audit` 会被 `:id` 吃掉
 （然后报「用户不存在」）。
 
-用户对象字段是**显式白名单**，**不含 `password`**（仅派生返回 `has_password: boolean` 标识是否游客未设密）：
+用户对象字段是**显式白名单**（含 `register_ip` / `last_ip`，由 `POST /api/auth/guest`、`login`、`refresh` 自动采集），**不含 `password`**（仅派生返回 `has_password: boolean` 标识是否游客未设密）：
 `password` 靠实体上的 `@Exclude()` + `ClassSerializerInterceptor` 保护，而那个拦截器只挂在 `UserController` 上 ——
 新 controller 忘了挂就漏密码，所以这里显式 `select` 后再映射白名单对象，比「记得挂拦截器」可靠。
 
-`keyword` 同时匹配 `username`/`nickname`，**LIKE 的 `%` 与 `_` 已转义**（转义符用 `!`，
+`keyword` 同时匹配 `username`/`nickname`/`last_ip`/`register_ip`，**LIKE 的 `%` 与 `_` 已转义**（转义符用 `!`，
 因为反斜杠在 JS 和 SQL 里要各转一层、极易写错）；不转义的话输入一个 `%` 就等于拉全表。
 
 ### 7.2 封禁（新列 + 即时失效）

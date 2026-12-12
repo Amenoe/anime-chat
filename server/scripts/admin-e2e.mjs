@@ -52,12 +52,13 @@ function check(name, ok, extra = '') {
   }
 }
 
-async function call(method, path, { body, token } = {}) {
+async function call(method, path, { body, token, headers } = {}) {
   const res = await fetch(`${BASE}${path}`, {
     method,
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(headers || {}),
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -153,11 +154,15 @@ const main = async () => {
   const orphansBefore = orphanCount();
 
   // ── 建号 + 提权 ────────────────────────────────────────────
-  for (const [u, nick] of [
-    [ADMIN_USER, '管理e2e'],
-    [VICTIM_USER, '受害者'],
+  const VICTIM_REG_IP = '203.0.113.77';
+  const VICTIM_LOGIN_IP = '203.0.113.88';
+  for (const [u, nick, ip] of [
+    [ADMIN_USER, '管理e2e', undefined],
+    [VICTIM_USER, '受害者', VICTIM_REG_IP],
   ]) {
-    const g = await call('POST', '/auth/guest');
+    const g = await call('POST', '/auth/guest', {
+      headers: ip ? { 'X-Real-IP': ip } : undefined,
+    });
     const uid = g.data?.user_id;
     const tok = g.data?.accessToken;
     const upd =
@@ -183,6 +188,7 @@ const main = async () => {
 
   const victimLogin = await call('POST', '/auth/login', {
     body: { username: VICTIM_USER, password: PASSWORD },
+    headers: { 'X-Real-IP': VICTIM_LOGIN_IP },
   });
   const victimTok = victimLogin.data?.accessToken;
   const victimId = victimLogin.data?.user?.user_id;
@@ -231,6 +237,31 @@ const main = async () => {
   check(
     '响应含 has_password 字段',
     typeof list.data?.items?.[0]?.has_password === 'boolean',
+  );
+
+  const victimRowByLoginIp = await call(
+    'GET',
+    `/admin/users?keyword=${encodeURIComponent(VICTIM_LOGIN_IP)}`,
+    { token: adminTok },
+  );
+  const victimItem = victimRowByLoginIp.data?.items?.find(
+    (u) => u.username === VICTIM_USER,
+  );
+  check(
+    '按最近登录 IP 关键词搜索命中用户且返回 register_ip / last_ip',
+    victimItem?.register_ip === VICTIM_REG_IP &&
+      victimItem?.last_ip === VICTIM_LOGIN_IP,
+    JSON.stringify(victimItem),
+  );
+
+  const victimRowByRegIp = await call(
+    'GET',
+    `/admin/users?keyword=${encodeURIComponent(VICTIM_REG_IP)}`,
+    { token: adminTok },
+  );
+  check(
+    '按注册 IP 关键词搜索同样命中用户',
+    victimRowByRegIp.data?.items?.some((u) => u.username === VICTIM_USER),
   );
 
   const kw = await call(
