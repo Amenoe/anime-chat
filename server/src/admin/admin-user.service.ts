@@ -47,6 +47,8 @@ const USER_FIELDS = [
   'disabled_at',
   'disabled_reason',
   'create_time',
+  'register_ip',
+  'last_ip',
 ] as const;
 
 function toAdminUserView(row: User) {
@@ -60,6 +62,8 @@ function toAdminUserView(row: User) {
     disabled_at: row.disabled_at,
     disabled_reason: row.disabled_reason,
     create_time: row.create_time,
+    register_ip: row.register_ip ?? '',
+    last_ip: row.last_ip ?? '',
     has_password: Boolean(row.password),
   };
 }
@@ -97,7 +101,7 @@ export class AdminUserService {
     if (query.keyword?.trim()) {
       const kw = `%${escapeLike(query.keyword.trim())}%`;
       qb.andWhere(
-        "(u.username LIKE :kw ESCAPE '!' OR u.nickname LIKE :kw ESCAPE '!')",
+        "(u.username LIKE :kw ESCAPE '!' OR u.nickname LIKE :kw ESCAPE '!' OR u.last_ip LIKE :kw ESCAPE '!' OR u.register_ip LIKE :kw ESCAPE '!')",
         { kw },
       );
     }

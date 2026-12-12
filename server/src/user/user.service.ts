@@ -15,6 +15,7 @@ import { MinioService } from '../storage/minio.service';
 import { minioConfig } from '../core/config/config';
 import { RefreshTokenService } from '../auth/refresh-token.service';
 import { generateGuestUsername, generateUserId } from '../utils/id';
+import { normalizeIp } from '../utils/ip';
 
 /** multer 内存存储的文件形状（避免强依赖 @types/multer） */
 export type UploadedAvatarFile = {
@@ -64,7 +65,8 @@ export class UserService {
    * 创建随机游客账号（8 位短 ID + `用户_xxxxxx`，空密码落库）。
    * 若随机 ID 或随机用户名碰撞唯一键，自动重试。
    */
-  async createGuest(): Promise<User> {
+  async createGuest(ip = ''): Promise<User> {
+    const clientIp = normalizeIp(ip);
     for (let i = 0; i < GUEST_CREATE_MAX_ATTEMPTS; i++) {
       const userId = generateUserId();
       const username = generateGuestUsername(6);
@@ -76,6 +78,8 @@ export class UserService {
         avatar: '',
         role: 'user',
         status: 1,
+        register_ip: clientIp,
+        last_ip: clientIp,
       });
 
       try {
@@ -192,6 +196,16 @@ export class UserService {
       throw new BadRequestException('更新失败');
     }
     return result;
+  }
+
+  /**
+   * 记录用户最近一次登录/刷新会话的客户端 IP。
+   * 仅在拿到非空 IP 时写入，避免本地任务或空请求头覆盖已有记录。
+   */
+  async updateLastIp(id: string, ip?: string): Promise<void> {
+    const clientIp = normalizeIp(ip);
+    if (!clientIp) return;
+    await this.userRepository.update(id, { last_ip: clientIp });
   }
 
   /**

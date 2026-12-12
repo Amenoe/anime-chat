@@ -24,10 +24,10 @@ export const USER_ROLES = ['root', 'user'] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
 export class ListUsersQueryDto {
-  /** 同时匹配 username / nickname */
+  /** 同时匹配 username / nickname / last_ip / register_ip */
   @IsOptional()
   @IsString()
-  @MaxLength(50, { message: '关键词过长' })
+  @MaxLength(64, { message: '关键词过长' })
   keyword?: string;
 
   @IsOptional()

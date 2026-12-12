@@ -12,6 +12,7 @@ import { AuthGuard } from '@nestjs/passport';
 import type { Response } from 'express';
 import { once } from 'events';
 import { RootGuard } from 'src/auth/root.guard';
+import { extractClientIp } from 'src/utils/ip';
 import { AdminActor } from './admin-user.service';
 import { AdminReviewService } from './admin-review.service';
 import {
@@ -131,11 +132,12 @@ function actorOf(req: {
   user?: { user_id?: string; username?: string };
   ip?: string;
   headers?: Record<string, unknown>;
+  socket?: { remoteAddress?: string };
 }): AdminActor {
   return {
     userId: req.user?.user_id ?? '',
     username: req.user?.username ?? '',
-    ip: req.ip ?? '',
+    ip: extractClientIp(req),
     userAgent:
       typeof req.headers?.['user-agent'] === 'string'
         ? (req.headers['user-agent'] as string)
