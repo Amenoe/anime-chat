@@ -161,6 +161,10 @@ export interface IAdminUser {
   /** 封禁原因，展示给被封的人 */
   disabled_reason: string | null
   create_time: string
+  /** 注册/建号时的客户端 IP（老用户未采集时为空串） */
+  register_ip?: string
+  /** 最近一次登录或刷新会话的客户端 IP（老用户未采集时为空串） */
+  last_ip?: string
   /** 是否已设置密码（false 表示未设密游客） */
   has_password?: boolean
 }

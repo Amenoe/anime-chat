@@ -296,7 +296,7 @@
               <el-input
                 v-model="userQuery.keyword"
                 class="user-filter__kw"
-                placeholder="搜索用户名或昵称，回车查询"
+                placeholder="搜索用户名 / 昵称 / IP"
                 clearable
                 :prefix-icon="Search"
                 @keyup.enter="onUserSearch"
@@ -342,7 +342,7 @@
 
             <!-- ── 列表 ─────────────────────────────────────── -->
             <el-table v-loading="usersLoading" :data="users" class="admin-table user-table" stripe>
-              <el-table-column label="用户" min-width="220">
+              <el-table-column label="用户" min-width="170">
                 <template #default="{ row }">
                   <div class="user-cell">
                     <el-avatar :size="30" :src="resolveAvatarUrl(row.avatar)" />
@@ -364,7 +364,7 @@
                 </template>
               </el-table-column>
 
-              <el-table-column label="角色" width="110">
+              <el-table-column label="角色" width="90">
                 <template #default="{ row }">
                   <el-tag
                     :type="row.role === 'root' ? 'warning' : 'info'"
@@ -376,7 +376,7 @@
                 </template>
               </el-table-column>
 
-              <el-table-column label="状态" width="120">
+              <el-table-column label="状态" width="86">
                 <template #default="{ row }">
                   <span class="user-status">
                     <el-tag v-if="row.disabled_at" type="danger" size="small">已封禁</el-tag>
@@ -393,11 +393,35 @@
                 </template>
               </el-table-column>
 
-              <el-table-column label="注册时间" width="170">
+              <el-table-column label="IP 地址" width="146">
+                <template #default="{ row }">
+                  <span class="user-ip">
+                    <el-tooltip
+                      v-if="displayIp(row)"
+                      placement="top"
+                      :content="`${displayIp(row)}（点击复制）`"
+                    >
+                      <button type="button" class="user-ip__btn" @click="copyIp(displayIp(row))">
+                        {{ displayIp(row) }}
+                      </button>
+                    </el-tooltip>
+                    <span v-else class="user-ip__empty">—</span>
+                    <el-tooltip
+                      v-if="row.register_ip && row.last_ip && row.register_ip !== row.last_ip"
+                      placement="top"
+                      :content="`注册 IP：${row.register_ip}`"
+                    >
+                      <el-icon class="user-status__icon"><QuestionFilled /></el-icon>
+                    </el-tooltip>
+                  </span>
+                </template>
+              </el-table-column>
+
+              <el-table-column label="注册时间" width="154">
                 <template #default="{ row }">{{ formatUtcString(row.create_time) }}</template>
               </el-table-column>
 
-              <el-table-column label="操作" width="286" align="right">
+              <el-table-column label="操作" width="246" align="right" fixed="right">
                 <template #default="{ row }">
                   <!--
                   自己那一行的封禁 / 改角色 / 删除**提前禁用**：
@@ -483,6 +507,11 @@
                 <el-table-column label="操作者" width="120" prop="actor_username" />
                 <el-table-column label="动作" width="110">
                   <template #default="{ row }">{{ auditActionLabel(row.action) }}</template>
+                </el-table-column>
+                <el-table-column label="IP" width="140">
+                  <template #default="{ row }">
+                    <span class="user-ip__text">{{ row.ip || '—' }}</span>
+                  </template>
                 </el-table-column>
                 <el-table-column label="目标" width="150">
                   <template #default="{ row }">
@@ -1564,6 +1593,18 @@ const isSelf = (row: IAdminUser) => row.user_id === myUserId.value
 
 const displayName = (row?: IAdminUser | null) => row?.nickname || row?.username || '该用户'
 
+const displayIp = (row?: IAdminUser | null) => row?.last_ip || row?.register_ip || ''
+
+async function copyIp(ip: string) {
+  if (!ip) return
+  try {
+    await navigator.clipboard.writeText(ip)
+    ElMessage.success(`已复制 IP：${ip}`)
+  } catch {
+    ElMessage.warning('复制失败，请手动选择复制')
+  }
+}
+
 const shortId = (id: string) => (id ? `${id.slice(0, 8)}…` : '—')
 
 /** 审计动作 → 中文。审计**不是埋点事件**，所以这份映射留在本文件，不进 track-events.ts */
@@ -2100,6 +2141,44 @@ async function onDelete(row: IAdminUser) {
     cursor: help;
     color: var(--font-unactive-color);
     font-size: 14px;
+  }
+}
+
+.user-ip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+
+  &__btn {
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--font-color);
+    font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    max-width: 112px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color 0.15s;
+
+    &:hover {
+      color: var(--primary-color);
+    }
+  }
+
+  &__text {
+    font-size: 12px;
+    color: var(--font-unactive-color);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  &__empty {
+    color: var(--font-unactive-color);
   }
 }
 

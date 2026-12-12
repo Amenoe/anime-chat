@@ -42,7 +42,7 @@ export class AuthService {
   /**
    * 本地身份策略登录：签发 accessToken(短时) + refreshToken(长时，落库可吊销)
    */
-  async login(user: User, userAgent = ''): Promise<AuthSession> {
+  async login(user: User, userAgent = '', ip = ''): Promise<AuthSession> {
     /*
      * 封禁必须在**签发 token 之前**拦。
      * 只在 JwtStrategy 拦的话，被封的人会「登录成功但每个请求都 401」——
@@ -52,6 +52,9 @@ export class AuthService {
     this.assertNotDisabled(user);
 
     await this.userService.updateStatus(user.user_id, { status: 1 });
+    if (ip) {
+      await this.userService.updateLastIp(user.user_id, ip);
+    }
     const fresh = await this.userService.findOne(user.user_id);
 
     await this.purgeExpiredQuietly();
@@ -62,8 +65,8 @@ export class AuthService {
   /**
    * 游客建号并签发双 token：前端无登录态进入时静默调用
    */
-  async createGuestSession(userAgent = ''): Promise<AuthSession> {
-    const user = await this.userService.createGuest();
+  async createGuestSession(userAgent = '', ip = ''): Promise<AuthSession> {
+    const user = await this.userService.createGuest(ip);
     await this.purgeExpiredQuietly();
     const issued = await this.refreshTokenService.issue(user, { userAgent });
     return this.buildSession(user, issued.token, issued.recordId);
@@ -72,7 +75,11 @@ export class AuthService {
   /**
    * 刷新：校验并轮换 refreshToken，换回一对新 token
    */
-  async refresh(refreshToken: string, userAgent = ''): Promise<AuthSession> {
+  async refresh(
+    refreshToken: string,
+    userAgent = '',
+    ip = '',
+  ): Promise<AuthSession> {
     const { userId, recordId } = await this.refreshTokenService.consume(
       refreshToken,
     );
@@ -89,6 +96,10 @@ export class AuthService {
     if (user.disabled_at != null) {
       await this.refreshTokenService.revokeAllForUser(userId);
       this.assertNotDisabled(user);
+    }
+
+    if (ip && ip !== user.last_ip) {
+      await this.userService.updateLastIp(userId, ip);
     }
 
     const issued = await this.refreshTokenService.issue(user, {

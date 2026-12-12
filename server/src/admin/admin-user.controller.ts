@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { RootGuard } from 'src/auth/root.guard';
+import { extractClientIp } from 'src/utils/ip';
 import { AdminUserService, type AdminActor } from './admin-user.service';
 import {
   BanUserDto,
@@ -95,12 +96,13 @@ function actorOf(req: {
   user?: { user_id?: string; username?: string };
   ip?: string;
   headers?: Record<string, unknown>;
+  socket?: { remoteAddress?: string };
 }): AdminActor {
   const ua = req.headers?.['user-agent'];
   return {
     userId: req.user?.user_id ?? '',
     username: req.user?.username ?? '',
-    ip: req.ip ?? '',
+    ip: extractClientIp(req),
     userAgent: typeof ua === 'string' ? ua : '',
   };
 }

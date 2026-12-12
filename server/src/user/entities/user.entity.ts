@@ -49,6 +49,14 @@ export class User {
   @CreateDateColumn({ type: 'datetime' })
   create_time: Date;
 
+  /** 注册/建号时的客户端 IP（老用户未采集时为空串） */
+  @Column({ type: 'varchar', length: 64, default: '' })
+  register_ip: string;
+
+  /** 最近一次登录或刷新会话的客户端 IP（老用户未采集时为空串） */
+  @Column({ type: 'varchar', length: 64, default: '' })
+  last_ip: string;
+
   /** 是否已设置密码（免 DB 改表：游客落库空串，序列化自动带出） */
   @Expose()
   get has_password(): boolean {
