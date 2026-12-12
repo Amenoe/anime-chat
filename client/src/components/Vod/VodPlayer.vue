@@ -8,7 +8,7 @@
           size="small"
           class="vod-player__uri"
           clearable
-          placeholder="粘贴磁力 / 直链（magnet:、http 的 mp4 / m3u8 / .torrent）"
+          placeholder="粘贴磁力链接或视频直链"
           :disabled="creating"
           @keyup.enter="playManual"
         />
@@ -23,7 +23,7 @@
           size="small"
           class="vod-player__keyword"
           clearable
-          placeholder="搜资源：番剧名 / 关键词"
+          placeholder="搜索番剧资源"
           @keyup.enter="search"
         />
         <el-input-number
@@ -36,7 +36,6 @@
           placeholder="集"
         />
         <el-button size="small" :loading="searching" @click="search">搜源</el-button>
-        <span class="vod-player__hint">搜索使用「个人中心 → 数据源」里启用的站点</span>
       </div>
 
       <div v-if="candidates.length" class="vod-player__hits">
@@ -63,7 +62,7 @@
     <!-- 成员：跟随房主 -->
     <div v-else class="vod-player__follow">
       <span class="vod-player__follow-dot" />
-      {{ activeSessionId ? '正在跟随房主播放（进度以房主为准）' : '房主还没有开播，稍等一下' }}
+      {{ activeSessionId ? '正在跟随房主播放' : '等待房主开播' }}
     </div>
 
     <div class="vod-player__stage">
@@ -104,22 +103,22 @@
       </div>
       <div v-else class="vod-player__placeholder">
         <template v-if="isHost">
-          {{ waitingMeta ? '正在获取种子信息…' : '粘贴磁力/直链，或搜索资源后点一条开始播放' }}
+          {{ waitingMeta ? '正在获取种子信息…' : '粘贴链接或搜源开始播放' }}
         </template>
         <template v-else>等待房主开播…</template>
       </div>
     </div>
 
-    <div v-if="session" class="vod-player__status">
-      <span class="tag">{{ statusLabel }}</span>
-      <span v-if="session.remuxRequired" class="mode">{{
+    <div v-if="showStatusRow" class="vod-player__status">
+      <span v-if="statusLabel" class="tag">{{ statusLabel }}</span>
+      <span v-if="session?.remuxRequired" class="mode">{{
         session.directRemuxSupported ? '原画直出' : '转封装'
       }}</span>
-      <span v-if="!isStreamSession" class="meta">{{ progressText }}</span>
-      <span v-if="session.fileName" class="file" :title="session.fileName">{{
+      <span v-if="session && !isStreamSession" class="meta">{{ progressText }}</span>
+      <span v-if="session?.fileName" class="file" :title="session.fileName">{{
         session.fileName
       }}</span>
-      <span v-if="session.errorMessage" class="err">{{ session.errorMessage }}</span>
+      <span v-if="session?.errorMessage" class="err">{{ session.errorMessage }}</span>
     </div>
     <el-progress
       v-if="session && !isStreamSession && progressPercent < 100"
@@ -190,16 +189,29 @@ const progressPercent = computed(() =>
 )
 
 const statusLabel = computed(() => {
+  const st = session.value?.status || ''
+  if (!st) return ''
+  if (isStreamSession.value && st === 'ready') return ''
   const m: Record<string, string> = {
-    created: '已创建',
-    fetching: '获取种子信息',
+    created: '准备中',
+    fetching: '解析中',
     downloading: '下载中',
     playable: '可播放',
-    ready: '已完成',
+    ready: '已就绪',
     failed: '失败',
   }
-  return m[session.value?.status || ''] || session.value?.status || '-'
+  return m[st] || st
 })
+
+const showStatusRow = computed(() =>
+  Boolean(
+    statusLabel.value ||
+      session.value?.remuxRequired ||
+      (session.value && !isStreamSession.value) ||
+      session.value?.fileName ||
+      session.value?.errorMessage,
+  ),
+)
 
 const progressText = computed(() => {
   const s = session.value

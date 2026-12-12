@@ -13,11 +13,7 @@
     <div class="search-drawer__body">
       <div class="search-drawer__toolbar">
         <span class="search-drawer__hint">
-          {{
-            searching
-              ? '搜索中，有结果可直接选定（后台继续搜）'
-              : '仅搜索当前放映室绑定番剧的可用片源'
-          }}
+          {{ searching ? '搜索中，点击线路即可播放' : '点击线路即可切换播放' }}
         </span>
         <el-button type="primary" size="small" :loading="searching" @click="emit('retry')">
           {{ searching ? '搜索中' : '重新搜索' }}

@@ -4,19 +4,10 @@
     <template v-else-if="group">
       <div class="vod-room__left">
         <header class="vod-room__head">
-          <div class="vod-room__title-wrap">
-            <div class="vod-room__title">
-              <span class="vod-room__dot" />
-              {{ group.group_name }}
-              <span class="vod-room__role">{{ isHost ? '房主' : '成员' }}</span>
-            </div>
-            <span class="vod-room__desc">
-              {{
-                isHost
-                  ? '你选的源会同步给房间成员；离开房间会解散它。'
-                  : '播放进度跟随房主，右侧是房间聊天。'
-              }}
-            </span>
+          <div class="vod-room__title">
+            <span class="vod-room__dot" />
+            {{ group.group_name }}
+            <span class="vod-room__role">{{ isHost ? '房主' : '成员' }}</span>
           </div>
           <div class="vod-room__actions">
             <el-button size="small" text @click="copyInvite">复制邀请链接</el-button>
@@ -167,14 +158,6 @@ onBeforeUnmount(() => {
     flex-wrap: wrap;
   }
 
-  &__title-wrap {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px 12px;
-    min-width: 0;
-  }
-
   &__title {
     display: flex;
     align-items: center;
@@ -200,12 +183,6 @@ onBeforeUnmount(() => {
     border-radius: 999px;
     border: 1px solid rgba(104, 198, 189, 0.35);
     background: rgba(104, 198, 189, 0.1);
-  }
-
-  &__desc {
-    margin: 0;
-    font-size: 12px;
-    color: var(--font-unactive-color);
   }
 
   &__right {

@@ -3,14 +3,14 @@
     <header class="room-lobby__head">
       <div class="room-lobby__title-wrap">
         <h2 class="room-lobby__title">放映大厅</h2>
-        <span class="room-lobby__subtitle">公开放映室，点击卡片直接加入同步观看</span>
+        <span class="room-lobby__subtitle">点击房间即可加入一起看</span>
       </div>
 
       <div class="room-lobby__toolbar">
         <el-input
           v-model="keyword"
           class="room-lobby__search"
-          placeholder="搜索房间名或正在播放的内容…"
+          placeholder="搜索房间或番剧"
           clearable
           @keyup.enter="loadRooms"
           @clear="loadRooms"
