@@ -2,7 +2,7 @@ import { notify } from '@/utils/notify'
 import { defineStore } from 'pinia'
 import { io, type Socket } from 'socket.io-client'
 import { useLoginStore } from './login'
-import type { ChatMessage } from '../types'
+import type { ChatMessage, ChatReplyPreview } from '../types'
 import type { RoomGroup } from '@/api/room'
 
 export interface PlaybackState {
@@ -34,6 +34,22 @@ export type OnlineMember = {
   user_id: string
   nickname: string
   avatar: string
+  role?: 'root' | 'user'
+  is_host?: boolean
+  is_muted?: boolean
+  muted_until?: number | null
+}
+
+export type SelfMuteState = {
+  muted: boolean
+  muted_until: number | null
+  reason?: string
+}
+
+export type RoomKickedNotice = {
+  action: 'kicked' | 'banned'
+  reason?: string
+  operator_nickname?: string
 }
 
 function normalizeOnlineUsers(raw: unknown): OnlineMember[] {
@@ -51,6 +67,10 @@ function normalizeOnlineUsers(raw: unknown): OnlineMember[] {
           user_id,
           nickname: String(o.nickname || '用户'),
           avatar: String(o.avatar || ''),
+          role: o.role === 'root' ? 'root' : 'user',
+          is_host: Boolean(o.is_host),
+          is_muted: Boolean(o.is_muted),
+          muted_until: typeof o.muted_until === 'number' ? o.muted_until : null,
         }
       }
       return null
@@ -77,6 +97,8 @@ export const useRoomStore = defineStore('room', () => {
   const onlineUsers = ref<OnlineMember[]>([])
   const connected = ref(false)
   const joining = ref(false)
+  const selfMute = ref<SelfMuteState>({ muted: false, muted_until: null, reason: '' })
+  const kickedNotice = ref<RoomKickedNotice | null>(null)
 
   let socket: Socket | null = null
   let listenersBound = false
@@ -160,9 +182,69 @@ export const useRoomStore = defineStore('room', () => {
       resetState()
     })
 
+    s.on(
+      'room:moderated',
+      (data: {
+        group_id?: string
+        action: 'muted' | 'unmuted' | 'kicked' | 'banned'
+        muted_until?: number | null
+        reason?: string
+        operator_nickname?: string
+      }) => {
+        if (!data?.action) return
+        if (data.group_id && group.value?.group_id && data.group_id !== group.value.group_id) {
+          return
+        }
+        if (data.action === 'muted') {
+          selfMute.value = {
+            muted: true,
+            muted_until: typeof data.muted_until === 'number' ? data.muted_until : null,
+            reason: data.reason || '',
+          }
+          notify({
+            type: 'warning',
+            title: '你已被禁言',
+            message: data.reason ? `原因：${data.reason}` : '禁言期间暂时无法发言',
+          })
+          return
+        }
+        if (data.action === 'unmuted') {
+          selfMute.value = { muted: false, muted_until: null, reason: '' }
+          notify({ type: 'success', title: '已解除禁言', message: '现在可以正常发言了' })
+          return
+        }
+        if (data.action === 'kicked' || data.action === 'banned') {
+          const notice: RoomKickedNotice = {
+            action: data.action,
+            reason: data.reason || '',
+            operator_nickname: data.operator_nickname || '',
+          }
+          resetState()
+          kickedNotice.value = notice
+          if (data.action === 'banned') {
+            loginStore.logoutLocal()
+          }
+        }
+      },
+    )
+
     s.on('groupMessage', (res: any) => {
       if (res && typeof res === 'object' && 'code' in res) {
-        if (res.code !== 200 || !res.data) return
+        if (res.code !== 200 || !res.data) {
+          const uid = loginStore.userInfo?.user_id
+          if (uid) {
+            const idx = messages.value.findIndex((m) => m.pending && m.user_id === uid)
+            if (idx >= 0) {
+              const next = messages.value.slice()
+              next.splice(idx, 1)
+              messages.value = next
+            }
+          }
+          if (res.message) {
+            notify({ type: 'warning', title: res.message })
+          }
+          return
+        }
         const msg = res.data as ChatMessage
         if (group.value && msg.group_id && msg.group_id !== group.value.group_id) return
         appendMessage({ ...msg, pending: false })
@@ -188,10 +270,17 @@ export const useRoomStore = defineStore('room', () => {
 
     s.on(
       'roomNotice',
-      (res: { type: 'join' | 'leave'; user_id: string; nickname: string; time: number }) => {
+      (res: { type: string; user_id: string; nickname: string; text?: string; time: number }) => {
         if (!res?.type) return
         const name = res.nickname || '用户'
-        const text = res.type === 'join' ? `${name} 进入了放映室` : `${name} 离开了放映室`
+        const text =
+          res.text ||
+          (res.type === 'join'
+            ? `${name} 进入了放映室`
+            : res.type === 'leave'
+            ? `${name} 离开了放映室`
+            : '')
+        if (!text) return
         appendMessage({
           id: `notice-${res.type}-${res.user_id}-${res.time || Date.now()}`,
           group_id: group.value?.group_id || '',
@@ -214,6 +303,7 @@ export const useRoomStore = defineStore('room', () => {
         m.pending &&
         m.user_id === msg.user_id &&
         m.message === msg.message &&
+        (m.reply_to_id || null) === (msg.reply_to_id || null) &&
         Math.abs(m.time - msg.time) < 60_000,
     )
     if (pendingIdx >= 0) {
@@ -260,6 +350,7 @@ export const useRoomStore = defineStore('room', () => {
         playback_state: PlaybackState
         recent_messages: ChatMessage[]
         online_users: OnlineMember[] | string[]
+        self_mute?: SelfMuteState
       }>((resolve, reject) => {
         joinResolver = resolve
         joinRejecter = reject
@@ -273,12 +364,20 @@ export const useRoomStore = defineStore('room', () => {
         }, 8000)
       })
 
+      kickedNotice.value = null
       seasonId.value = opts.seasonId
       group.value = data.group
       role.value = data.role
       playbackState.value = data.playback_state
       messages.value = data.recent_messages || []
       onlineUsers.value = normalizeOnlineUsers(data.online_users)
+      selfMute.value = data.self_mute
+        ? {
+            muted: Boolean(data.self_mute.muted),
+            muted_until: data.self_mute.muted_until ?? null,
+            reason: data.self_mute.reason || '',
+          }
+        : { muted: false, muted_until: null, reason: '' }
       console.log('[src-debug] joinRoom 回包', {
         season_id: opts.seasonId,
         group_episode_sort: data.group?.episode_sort,
@@ -324,12 +423,14 @@ export const useRoomStore = defineStore('room', () => {
         }, 8000)
       })
 
+      kickedNotice.value = null
       seasonId.value = data.group.season_id
       group.value = data.group
       role.value = data.role
       playbackState.value = data.playback_state
       messages.value = data.recent_messages || []
       onlineUsers.value = normalizeOnlineUsers(data.online_users)
+      selfMute.value = { muted: false, muted_until: null, reason: '' }
       console.log('[src-debug] createAndJoin 回包', {
         season_id: data.group.season_id,
         group_episode_sort: data.group?.episode_sort,
@@ -343,7 +444,11 @@ export const useRoomStore = defineStore('room', () => {
     }
   }
 
-  function sendMessage(text: string, type: 'text' | 'image' | 'audio' = 'text') {
+  function sendMessage(
+    text: string,
+    type: 'text' | 'image' | 'audio' = 'text',
+    replyTo?: ChatReplyPreview | null,
+  ) {
     const content = text.trim()
     if (!content) return false
     if (!socket?.connected) {
@@ -361,6 +466,7 @@ export const useRoomStore = defineStore('room', () => {
     }
 
     const tempId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const replyToId = replyTo?.id || null
     const optimistic: ChatMessage = {
       id: tempId,
       group_id: group.value.group_id,
@@ -370,6 +476,8 @@ export const useRoomStore = defineStore('room', () => {
       time: Date.now(),
       nickname: user.nickname || user.username || '我',
       avatar: user.avatar,
+      reply_to_id: replyToId,
+      reply_to: replyTo || null,
       pending: true,
     }
     appendMessage(optimistic)
@@ -379,6 +487,7 @@ export const useRoomStore = defineStore('room', () => {
       user_id: user.user_id,
       message: content,
       message_type: type,
+      ...(replyToId ? { reply_to_id: replyToId } : {}),
     })
     return true
   }
@@ -420,6 +529,12 @@ export const useRoomStore = defineStore('room', () => {
     playbackState.value = null
     messages.value = []
     onlineUsers.value = []
+    selfMute.value = { muted: false, muted_until: null, reason: '' }
+    kickedNotice.value = null
+  }
+
+  function clearKickedNotice() {
+    kickedNotice.value = null
   }
 
   function teardownSocket() {
@@ -442,6 +557,9 @@ export const useRoomStore = defineStore('room', () => {
     onlineUsers,
     connected,
     joining,
+    selfMute,
+    kickedNotice,
+    clearKickedNotice,
     getSocket,
     connectSocket,
     joinRoom,

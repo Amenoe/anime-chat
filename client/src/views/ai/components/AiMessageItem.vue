@@ -85,22 +85,20 @@ function extractMentionedIds(text: string): number[] {
 }
 
 /**
- * 回答里真正推荐的番剧卡片。
+ * 回答里真正推荐或列为候选的番剧卡片。
  *
- * 关键：**只从工具返回的池子里按 id 挑**，所以模型即便编了 id 也变不出卡片 ——
+ * 关键：**只从工具返回的池子里按正文提及的 id 挑**，所以模型即便编了 id 也变不出卡片 ——
  * 「模型不产生番剧事实」这条原则在这里兜住。
- * 一个 id 都没提（例如模型只做泛泛介绍）时退回展示候选池，避免什么都不显示。
+ * 正文未提及任何有效 id 时（如纯寒暄、模糊找番先收窄范围或查无沾边）返回空数组，
+ * 不再把原始工具池里的全部杂牌条目倾倒出来干扰用户回忆。
  */
 const recommendedCards = computed(() => {
   const pool = props.message.tool_results ?? []
   if (!pool.length) return []
   const ids = extractMentionedIds(props.message.content)
-  if (!ids.length) return pool
+  if (!ids.length) return []
   const byId = new Map(pool.map((c) => [String(c.id), c]))
-  const picked = ids
-    .map((id) => byId.get(String(id)))
-    .filter((c): c is (typeof pool)[number] => !!c)
-  return picked.length ? picked : pool
+  return ids.map((id) => byId.get(String(id))).filter((c): c is (typeof pool)[number] => !!c)
 })
 
 const expanded = ref(false)

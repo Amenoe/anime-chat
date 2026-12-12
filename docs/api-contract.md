@@ -188,12 +188,18 @@ Body：`{ "status": 0 | 1 }`
 | `POST /api/rooms/vod` — JWT | 新建私人点播室（`anime_id = 0`，`{ name? }`，不进公开列表） |
 | `GET /api/rooms/by-key/:seasonId` — JWT | 按房间业务 key 查房间信息，不存在返回 404 |
 
-### 3.2 聊天媒体接口
+### 3.2 聊天媒体、表情包与房间权控接口
 
 | 接口 | 说明 |
 | --- | --- |
-| `POST /api/chat/media` — JWT | `multipart/form-data`，字段名 `file`，≤ 10MB（图片/语音）；落盘到 `server/uploads/chat`（定时按 `CHAT_MEDIA_TTL_DAYS` 清理，默认 7 天），返回 `/api/chat/media/<uuid>.<ext>` |
+| `POST /api/chat/media` — JWT | `multipart/form-data`，字段名 `file`，≤ 10MB（图片/GIF/语音）；落盘到 `server/uploads/chat`（定时按 `CHAT_MEDIA_TTL_DAYS` 清理，默认 7 天），返回 `/api/chat/media/<uuid>.<ext>` |
 | `GET /api/chat/media/:filename` — **公开无需 JWT** | 只读返回聊天图片/语音（`<img>`/`<audio>` 无法携带 JWT），按扩展名设 `Content-Type` 与长期缓存 |
+| `GET /api/chat/stickers` — JWT | 获取当前用户收藏的表情包列表（按 `create_time DESC`）；与聊天媒体独立持久化，不受 7 天 TTL 清理 |
+| `POST /api/chat/stickers` — JWT | `multipart/form-data`，字段名 `file`；静态图 ≤ 300KB（JPG/PNG/WebP）、GIF ≤ 2MB，单用户上限 60 个，按 `(user_id, sha256)` 去重；返回 `{ id, url, mime_type, size, create_time, duplicated }`，其中 `url`（`/api/chat/stickers/<uuid>.<ext>`）可直接作为 `image` 类型群消息发送 |
+| `DELETE /api/chat/stickers/:id` — JWT | 删除本人收藏的表情并同步清理 `server/uploads/stickers` 对应文件 |
+| `GET /api/chat/stickers/:filename` — **公开无需 JWT** | 只读返回收藏表情文件，带不可变长期缓存 |
+| `POST /api/chat/rooms/:groupId/moderate` — JWT | 聊天室管理操作：`{ targetUserId, action: 'mute' \| 'unmute' \| 'kick' \| 'ban' \| 'transfer_host', durationMinutes?, reason? }`。`root` 管理员可在任意房间对非 `root` 执行全部操作（`ban` 复用 `AdminUserService.setBanned` 写审计并立即全房踢出）；房主仅限本房对普通成员执行 `mute` / `unmute` / `kick` / `transfer_host`（放映室）。Socket 同步下发定向 `room:moderated`、广播 `roomNotice` 与带 `role / is_host / is_muted` 的 `activeGroupUser` |
+| Socket `groupMessage` / `chatData` / `joinRoom` | 发送群消息支持可选字段 `reply_to_id`（仅限同房间有效消息 ID，跨房或无效 ID 自动忽略防泄漏）；广播与历史回包均附带 `reply_to_id` 与服务端批量拼装的 `reply_to` 摘要 `{ id, user_id, nickname, message, message_type, deleted? }` |
 
 ### 3.3 Bangumi 聚合接口（公开无需 JWT）
 
@@ -434,11 +440,11 @@ UPDATE `user` SET role = 'root' WHERE username = '你的用户名';
 ⚠️ **路由顺序**：`audit` 必须在 `:id` **之前**声明，否则 `/admin/users/audit` 会被 `:id` 吃掉
 （然后报「用户不存在」）。
 
-用户对象字段是**显式白名单**，**不含 `password`**（仅派生返回 `has_password: boolean` 标识是否游客未设密）：
+用户对象字段是**显式白名单**（含 `register_ip` / `last_ip`，由 `POST /api/auth/guest`、`login`、`refresh` 自动采集），**不含 `password`**（仅派生返回 `has_password: boolean` 标识是否游客未设密）：
 `password` 靠实体上的 `@Exclude()` + `ClassSerializerInterceptor` 保护，而那个拦截器只挂在 `UserController` 上 ——
 新 controller 忘了挂就漏密码，所以这里显式 `select` 后再映射白名单对象，比「记得挂拦截器」可靠。
 
-`keyword` 同时匹配 `username`/`nickname`，**LIKE 的 `%` 与 `_` 已转义**（转义符用 `!`，
+`keyword` 同时匹配 `username`/`nickname`/`last_ip`/`register_ip`，**LIKE 的 `%` 与 `_` 已转义**（转义符用 `!`，
 因为反斜杠在 JS 和 SQL 里要各转一层、极易写错）；不转义的话输入一个 `%` 就等于拉全表。
 
 ### 7.2 封禁（新列 + 即时失效）

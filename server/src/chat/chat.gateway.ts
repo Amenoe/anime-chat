@@ -17,10 +17,16 @@ import { GroupUserMap } from 'src/group/entities/group_user_map.entity';
 import { GroupMessage } from 'src/group/entities/group_message.entity';
 import { RoomService } from 'src/room/room.service';
 import {
+  RoomModerationService,
+  type RoomMuteRecord,
+} from 'src/room/room-moderation.service';
+import {
   AddGroupDto,
   GroupMessageDto,
+  GroupMessageReplyView,
   GroupMessageView,
   JoinRoomDto,
+  OnlineMemberView,
   PlaybackControlDto,
 } from './dto/chat.dto';
 import { CHAT_MEDIA_URL_RE } from './chat-media.service';
@@ -51,6 +57,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @InjectRepository(GroupMessage)
     private readonly groupMessageRepository: Repository<GroupMessage>,
     private readonly roomService: RoomService,
+    private readonly roomModeration: RoomModerationService,
   ) {}
 
   @WebSocketServer()
@@ -178,30 +185,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return;
     }
 
-    const userIds = [...new Set(messageList.map((m) => m.user_id))];
-    const users = userIds.length
-      ? await this.userRepository.find({
-          where: userIds.map((user_id) => ({ user_id })),
-        })
-      : [];
-    const userMap = new Map(users.map((u) => [u.user_id, u]));
-
-    const views: GroupMessageView[] = messageList
-      .map((item) => {
-        const user = userMap.get(item.user_id);
-        return {
-          id: item.id,
-          group_id: item.group_id,
-          user_id: item.user_id,
-          message: item.message,
-          message_type: item.message_type,
-          time: Number(item.time),
-          nickname: user?.nickname || '未知用户',
-          avatar: user?.avatar,
-        };
-      })
-      .reverse();
-
+    const views = await this.buildMessageViews(messageList.reverse());
     client.emit('chatData', views);
   }
 
@@ -273,9 +257,36 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         });
         return;
       }
+      if (user.disabled_at != null) {
+        client.emit('groupMessage', {
+          code: 403,
+          message: user.disabled_reason
+            ? `账号已被封禁：${user.disabled_reason}`
+            : '账号已被封禁',
+          data: null,
+        });
+        return;
+      }
 
       // 确保在房间内（断线重连后 meta 可能丢房间）
       const roomId = payload.group_id;
+      if (this.roomModeration.isKicked(roomId, user.user_id)) {
+        client.emit('groupMessage', {
+          code: 403,
+          message: '你已被移出该聊天室',
+          data: null,
+        });
+        return;
+      }
+      const muteRecord = this.roomModeration.getMute(roomId, user.user_id);
+      if (muteRecord) {
+        client.emit('groupMessage', {
+          code: 403,
+          message: this.formatMuteNotice(muteRecord),
+          data: null,
+        });
+        return;
+      }
       if (meta?.groupId !== roomId) {
         client.join(roomId);
         const existing = this.socketMeta.get(client.id);
@@ -287,6 +298,39 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         });
       }
 
+      // 校验同房间被回复消息（防止跨房引用泄漏或写入无效引用）
+      const rawReplyToId =
+        typeof payload.reply_to_id === 'string'
+          ? payload.reply_to_id.trim()
+          : '';
+      let resolvedReplyToId: string | null = null;
+      let replyToView: GroupMessageReplyView | null = null;
+      if (rawReplyToId && rawReplyToId.length <= 36) {
+        const targetMsg = await this.groupMessageRepository.findOne({
+          where: { id: rawReplyToId, group_id: roomId },
+        });
+        if (targetMsg) {
+          resolvedReplyToId = targetMsg.id;
+          let targetNickname = '未知用户';
+          if (targetMsg.user_id === user.user_id) {
+            targetNickname = user.nickname || '未知用户';
+          } else {
+            const targetUser = await this.userRepository
+              .createQueryBuilder('u')
+              .where('u.user_id = :uid', { uid: targetMsg.user_id })
+              .getOne();
+            targetNickname = targetUser?.nickname || '未知用户';
+          }
+          replyToView = {
+            id: targetMsg.id,
+            user_id: targetMsg.user_id,
+            nickname: targetNickname,
+            message: targetMsg.message,
+            message_type: targetMsg.message_type,
+          };
+        }
+      }
+
       const now = Date.now();
       // create + save，确保 uuid 主键由 TypeORM 生成
       const entity = this.groupMessageRepository.create({
@@ -294,6 +338,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         user_id: user.user_id,
         message: text,
         message_type: messageType,
+        reply_to_id: resolvedReplyToId,
         // bigint 列用字符串写入更稳
         time: now as any,
       });
@@ -308,6 +353,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         time: Number(saved.time) || now,
         nickname: user.nickname,
         avatar: user.avatar,
+        role: user.role === 'root' ? 'root' : 'user',
+        reply_to_id: resolvedReplyToId,
+        reply_to: replyToView,
       };
 
       const eventBody = {
@@ -425,6 +473,28 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         return;
       }
 
+      const joinUser = await this.userRepository.findOne({
+        where: { user_id: userId },
+      });
+      if (!joinUser) {
+        client.emit('joinRoom', {
+          code: 401,
+          message: '用户不存在',
+          data: null,
+        });
+        return;
+      }
+      if (joinUser.disabled_at != null) {
+        client.emit('joinRoom', {
+          code: 403,
+          message: joinUser.disabled_reason
+            ? `账号已被封禁：${joinUser.disabled_reason}`
+            : '账号已被封禁',
+          data: null,
+        });
+        return;
+      }
+
       let group: Group | null = null;
 
       if (body.season_id) {
@@ -433,6 +503,17 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
           client.emit('joinRoom', {
             code: 404,
             message: '房间不存在',
+            data: null,
+          });
+          return;
+        }
+        const kickRecord = this.roomModeration.getKick(group.group_id, userId);
+        if (kickRecord) {
+          client.emit('joinRoom', {
+            code: 403,
+            message: kickRecord.reason
+              ? `你已被移出该聊天室：${kickRecord.reason}`
+              : '你已被移出该聊天室，暂时无法进入',
             data: null,
           });
           return;
@@ -483,6 +564,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const playbackState = this.roomService.toPlaybackState(group);
       const recentMessages = await this.fetchRecentMessages(group.group_id);
       const onlineUsers = await this.getOnlineMembers(group.group_id);
+      const selfMute = this.roomModeration.getMute(group.group_id, userId);
 
       client.emit('joinRoom', {
         code: 200,
@@ -493,18 +575,20 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
           playback_state: playbackState,
           recent_messages: recentMessages,
           online_users: onlineUsers,
+          self_mute: {
+            muted: Boolean(selfMute),
+            muted_until: selfMute?.mutedUntil ?? null,
+            reason: selfMute?.reason || '',
+          },
         },
       });
 
       // 该用户此前不在房内 → 向其他人广播「进入放映室」
       if (!beforeUserIds.has(userId)) {
-        const joinUser = await this.userRepository.findOne({
-          where: { user_id: userId },
-        });
         client.to(group.group_id).emit('roomNotice', {
           type: 'join',
           user_id: userId,
-          nickname: joinUser?.nickname || '用户',
+          nickname: joinUser.nickname || '用户',
           time: Date.now(),
         });
       }
@@ -794,22 +878,247 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return Array.from(users);
   }
 
-  /** 在线成员（去重 user_id）含昵称头像，供聊天栏展示 */
-  private async getOnlineMembers(
+  // ─── moderation effects（由 ChatModerationController 调用） ─────
+
+  isUserOnlineInRoom(groupId: string, userId: string): boolean {
+    return this.getOnlineUserIds(groupId).includes(userId);
+  }
+
+  async notifyMuted(
     groupId: string,
-  ): Promise<Array<{ user_id: string; nickname: string; avatar: string }>> {
+    target: User,
+    actor: User,
+    record: RoomMuteRecord,
+    durationMinutes: number,
+  ): Promise<void> {
+    const actorName = actor.nickname || actor.username || '管理员';
+    const targetName = target.nickname || target.username || '用户';
+    const durationText =
+      durationMinutes > 0 ? `${durationMinutes} 分钟` : '本场';
+    const reasonSuffix = record.reason ? `（原因：${record.reason}）` : '';
+
+    for (const sock of this.getUserSocketsInRoom(groupId, target.user_id)) {
+      sock.emit('room:moderated', {
+        group_id: groupId,
+        action: 'muted',
+        muted_until: record.mutedUntil,
+        reason: record.reason,
+        operator_nickname: actorName,
+      });
+    }
+
+    this.server.to(groupId).emit('roomNotice', {
+      type: 'mute',
+      user_id: target.user_id,
+      nickname: targetName,
+      text: `${actorName} 将 ${targetName} 禁言 ${durationText}${reasonSuffix}`,
+      time: Date.now(),
+    });
+    await this.broadcastActiveUser(groupId);
+  }
+
+  async notifyUnmuted(
+    groupId: string,
+    target: User,
+    actor: User,
+  ): Promise<void> {
+    const actorName = actor.nickname || actor.username || '管理员';
+    const targetName = target.nickname || target.username || '用户';
+
+    for (const sock of this.getUserSocketsInRoom(groupId, target.user_id)) {
+      sock.emit('room:moderated', {
+        group_id: groupId,
+        action: 'unmuted',
+        muted_until: null,
+        reason: '',
+        operator_nickname: actorName,
+      });
+    }
+
+    this.server.to(groupId).emit('roomNotice', {
+      type: 'unmute',
+      user_id: target.user_id,
+      nickname: targetName,
+      text: `${actorName} 解除了 ${targetName} 的禁言`,
+      time: Date.now(),
+    });
+    await this.broadcastActiveUser(groupId);
+  }
+
+  async evictUserFromRoom(
+    groupId: string,
+    target: User,
+    actor: User,
+    action: 'kicked' | 'banned',
+    reason = '',
+  ): Promise<void> {
+    const actorName = actor.nickname || actor.username || '管理员';
+    const targetName = target.nickname || target.username || '用户';
+    const cleanReason = reason.trim();
+    const reasonSuffix = cleanReason ? `（原因：${cleanReason}）` : '';
+
+    const sockets = this.getUserSocketsInRoom(groupId, target.user_id);
+    for (const sock of sockets) {
+      sock.emit('room:moderated', {
+        group_id: groupId,
+        action,
+        reason: cleanReason,
+        operator_nickname: actorName,
+      });
+      sock.leave(groupId);
+      const meta = this.socketMeta.get(sock.id);
+      if (meta && meta.groupId === groupId) {
+        meta.groupId = null;
+        meta.seasonId = null;
+        this.socketMeta.set(sock.id, meta);
+      }
+    }
+
+    await this.groupUserRepository.delete({
+      group_id: groupId,
+      user_id: target.user_id,
+    });
+
+    this.server.to(groupId).emit('roomNotice', {
+      type: action === 'banned' ? 'ban' : 'kick',
+      user_id: target.user_id,
+      nickname: targetName,
+      text:
+        action === 'banned'
+          ? `${actorName} 封禁并移出了 ${targetName}${reasonSuffix}`
+          : `${actorName} 将 ${targetName} 移出了聊天室${reasonSuffix}`,
+      time: Date.now(),
+    });
+
+    // 若被移出者原本是房主，执行房主转让或解散点播室
+    const group = await this.groupRepository.findOne({
+      where: { group_id: groupId },
+    });
+    const remainingSockets = this.getRoomSocketIds(groupId);
+    if (remainingSockets.length === 0) {
+      await this.roomService.destroyRoom(groupId);
+      return;
+    }
+    if (group && group.host_user_id === target.user_id) {
+      if (group.anime_id === 0) {
+        this.server.to(groupId).emit('room:destroyed', { group_id: groupId });
+        await this.roomService.destroyRoom(groupId);
+        return;
+      }
+      let earliest: SocketMeta | null = null;
+      for (const sid of remainingSockets) {
+        const m = this.socketMeta.get(sid);
+        if (
+          m?.userId &&
+          m.userId !== target.user_id &&
+          (!earliest || m.joinedAt < earliest.joinedAt)
+        ) {
+          earliest = m;
+        }
+      }
+      if (earliest?.userId) {
+        await this.roomService.transferHost(groupId, earliest.userId);
+        this.server.to(groupId).emit('host:changed', {
+          season_id: group.season_id,
+          host_user_id: earliest.userId,
+        });
+      }
+    }
+
+    await this.broadcastActiveUser(groupId);
+  }
+
+  async evictUserFromAllRooms(
+    target: User,
+    actor: User,
+    reason = '',
+    primaryGroupId?: string,
+  ): Promise<void> {
+    const groupIds = new Set<string>();
+    if (primaryGroupId) groupIds.add(primaryGroupId);
+    for (const meta of this.socketMeta.values()) {
+      if (meta.userId === target.user_id && meta.groupId) {
+        groupIds.add(meta.groupId);
+      }
+    }
+    for (const gid of groupIds) {
+      await this.evictUserFromRoom(gid, target, actor, 'banned', reason);
+    }
+  }
+
+  async notifyHostTransferred(
+    group: Group,
+    target: User,
+    actor: User,
+  ): Promise<void> {
+    const actorName = actor.nickname || actor.username || '房主';
+    const targetName = target.nickname || target.username || '用户';
+    this.server.to(group.group_id).emit('host:changed', {
+      season_id: group.season_id,
+      host_user_id: target.user_id,
+    });
+    this.server.to(group.group_id).emit('roomNotice', {
+      type: 'transfer_host',
+      user_id: target.user_id,
+      nickname: targetName,
+      text: `${actorName} 将房主转让给了 ${targetName}`,
+      time: Date.now(),
+    });
+    await this.broadcastActiveUser(group.group_id);
+  }
+
+  private getUserSocketsInRoom(groupId: string, userId: string): Socket[] {
+    const socketsStore: any = this.server?.sockets?.sockets;
+    if (!socketsStore) return [];
+    const result: Socket[] = [];
+    for (const sid of this.getRoomSocketIds(groupId)) {
+      const meta = this.socketMeta.get(sid);
+      if (meta?.userId !== userId) continue;
+      const sock: Socket | undefined =
+        socketsStore instanceof Map
+          ? socketsStore.get(sid)
+          : socketsStore?.[sid];
+      if (sock) result.push(sock);
+    }
+    return result;
+  }
+
+  private formatMuteNotice(record: RoomMuteRecord): string {
+    const reasonSuffix = record.reason ? `（${record.reason}）` : '';
+    if (record.mutedUntil == null) {
+      return `你已被本场禁言${reasonSuffix}`;
+    }
+    const remainSec = Math.max(
+      1,
+      Math.ceil((record.mutedUntil - Date.now()) / 1000),
+    );
+    const remainText =
+      remainSec >= 60 ? `${Math.ceil(remainSec / 60)} 分钟` : `${remainSec} 秒`;
+    return `你已被禁言，剩余 ${remainText}${reasonSuffix}`;
+  }
+
+  /** 在线成员（去重 user_id）含昵称头像、角色与禁言态，供聊天栏展示 */
+  private async getOnlineMembers(groupId: string): Promise<OnlineMemberView[]> {
     const ids = this.getOnlineUserIds(groupId);
     if (!ids.length) return [];
-    const users = await this.userRepository.find({
-      where: ids.map((user_id) => ({ user_id })),
-    });
+    const [users, group] = await Promise.all([
+      this.userRepository.find({
+        where: ids.map((user_id) => ({ user_id })),
+      }),
+      this.groupRepository.findOne({ where: { group_id: groupId } }),
+    ]);
     const map = new Map(users.map((u) => [u.user_id, u]));
     return ids.map((user_id) => {
       const u = map.get(user_id);
+      const mute = this.roomModeration.getMute(groupId, user_id);
       return {
         user_id,
         nickname: u?.nickname || '用户',
         avatar: u?.avatar || '',
+        role: u?.role === 'root' ? 'root' : 'user',
+        is_host: group?.host_user_id === user_id,
+        is_muted: Boolean(mute),
+        muted_until: mute?.mutedUntil ?? null,
       };
     });
   }
@@ -824,7 +1133,45 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
     if (!messages.length) return [];
 
-    const userIds = [...new Set(messages.map((m) => m.user_id))];
+    return this.buildMessageViews(messages.reverse());
+  }
+
+  /** 批量组装消息视图（含发送者信息与同房被回复消息摘要，避免 N+1） */
+  private async buildMessageViews(
+    messages: GroupMessage[],
+  ): Promise<GroupMessageView[]> {
+    if (!messages.length) return [];
+
+    const msgMap = new Map<string, GroupMessage>(
+      messages.map((m) => [m.id, m]),
+    );
+    const missingReplyIds = [
+      ...new Set(
+        messages
+          .map((m) => m.reply_to_id)
+          .filter((id): id is string => Boolean(id) && !msgMap.has(id)),
+      ),
+    ];
+
+    if (missingReplyIds.length) {
+      const extraReplies = await this.groupMessageRepository.find({
+        where: missingReplyIds.map((id) => ({ id })),
+      });
+      for (const m of extraReplies) {
+        msgMap.set(m.id, m);
+      }
+    }
+
+    const userIdSet = new Set<string>();
+    for (const m of messages) {
+      if (m.user_id) userIdSet.add(m.user_id);
+      if (m.reply_to_id) {
+        const ref = msgMap.get(m.reply_to_id);
+        if (ref?.user_id) userIdSet.add(ref.user_id);
+      }
+    }
+
+    const userIds = Array.from(userIdSet);
     const users = userIds.length
       ? await this.userRepository.find({
           where: userIds.map((user_id) => ({ user_id })),
@@ -832,21 +1179,46 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       : [];
     const userMap = new Map(users.map((u) => [u.user_id, u]));
 
-    return messages
-      .map((item) => {
-        const user = userMap.get(item.user_id);
-        return {
-          id: item.id,
-          group_id: item.group_id,
-          user_id: item.user_id,
-          message: item.message,
-          message_type: item.message_type,
-          time: Number(item.time),
-          nickname: user?.nickname || '未知用户',
-          avatar: user?.avatar,
-        };
-      })
-      .reverse();
+    return messages.map((item) => {
+      const user = userMap.get(item.user_id);
+      let replyTo: GroupMessageReplyView | null = null;
+      if (item.reply_to_id) {
+        const ref = msgMap.get(item.reply_to_id);
+        if (ref && ref.group_id === item.group_id) {
+          const refUser = userMap.get(ref.user_id);
+          replyTo = {
+            id: ref.id,
+            user_id: ref.user_id,
+            nickname: refUser?.nickname || '未知用户',
+            message: ref.message,
+            message_type: ref.message_type,
+          };
+        } else {
+          replyTo = {
+            id: item.reply_to_id,
+            user_id: '',
+            nickname: '',
+            message: '原消息已不可用',
+            message_type: 'text',
+            deleted: true,
+          };
+        }
+      }
+
+      return {
+        id: item.id,
+        group_id: item.group_id,
+        user_id: item.user_id,
+        message: item.message,
+        message_type: item.message_type,
+        time: Number(item.time),
+        nickname: user?.nickname || '未知用户',
+        avatar: user?.avatar,
+        role: (user?.role === 'root' ? 'root' : 'user') as 'root' | 'user',
+        reply_to_id: item.reply_to_id ?? null,
+        reply_to: replyTo,
+      };
+    });
   }
 
   /** 进房/建房时写入成员映射，播放流鉴权（findOwned）依赖它 */

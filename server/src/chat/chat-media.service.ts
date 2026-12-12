@@ -39,9 +39,9 @@ const EXT_MIME: Record<string, string> = {
   wav: 'audio/wav',
 };
 
-/** 与 gateway 的媒体消息地址校验保持一致 */
+/** 与 gateway 的媒体消息地址校验保持一致（支持临时聊天媒体与持久化用户表情） */
 export const CHAT_MEDIA_URL_RE =
-  /^\/api\/chat\/media\/[a-f0-9-]{36}\.(jpg|jpeg|png|webp|gif|webm|ogg|m4a|mp3|wav)$/;
+  /^\/api\/chat\/(media|stickers)\/[a-f0-9-]{36}\.(jpg|jpeg|png|webp|gif|webm|ogg|m4a|mp3|wav)$/;
 
 const FILE_NAME_RE = /^[a-f0-9-]{36}\.([a-z0-9]+)$/;
 

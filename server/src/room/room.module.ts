@@ -6,13 +6,14 @@ import { GroupUserMap } from '../group/entities/group_user_map.entity';
 import { User } from '../user/entities/user.entity';
 import { RoomService } from './room.service';
 import { RoomController } from './room.controller';
+import { RoomModerationService } from './room-moderation.service';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([Group, GroupMessage, GroupUserMap, User]),
   ],
   controllers: [RoomController],
-  providers: [RoomService],
-  exports: [RoomService],
+  providers: [RoomService, RoomModerationService],
+  exports: [RoomService, RoomModerationService],
 })
 export class RoomModule {}

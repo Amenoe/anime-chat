@@ -1,4 +1,5 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
+import { normalizeIp } from 'src/utils/ip';
 
 interface RateRule {
   windowMs: number;
@@ -59,14 +60,6 @@ export class GuestRateLimiter {
       this.hits.delete(oldestKey);
     }
   }
-}
-
-function normalizeIp(raw: string): string {
-  const first = (raw || '').split(',')[0]?.trim() || '';
-  if (first.startsWith('::ffff:')) {
-    return first.slice(7);
-  }
-  return first;
 }
 
 function resolveRules(ip: string): RateRule[] {

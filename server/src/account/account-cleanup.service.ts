@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/typeorm';
+import { unlink } from 'fs/promises';
+import { join } from 'path';
 import { Connection } from 'typeorm';
 import { minioConfig } from 'src/core/config/config';
 import { Group } from 'src/group/entities/group.entity';
@@ -14,6 +16,8 @@ import { RefreshToken } from 'src/auth/entities/refresh-token.entity';
 import { PlaybackSession } from 'src/playback/entities/playback-session.entity';
 import { RoomService } from 'src/room/room.service';
 import { User } from 'src/user/entities/user.entity';
+import { UserSticker } from 'src/chat/entities/user-sticker.entity';
+import { STICKER_UPLOAD_DIR } from 'src/chat/user-sticker.service';
 
 /** 头像 URL 前缀，与 `UserService.uploadAvatar` 写入时保持一致 */
 const AVATAR_URL_MARKER = '/api/images/avatars/';
@@ -53,6 +57,13 @@ export class AccountCleanupService {
     }
 
     const avatar = await this.readAvatar(userId);
+    const stickerFiles = (
+      await this.conn.getRepository(UserSticker).find({
+        where: { user_id: userId },
+      })
+    )
+      .map((s) => s.file_name)
+      .filter(Boolean);
 
     // 事务内按「叶子 → 主体」顺序硬删。
     // refresh_token 是**硬删**而不是置 revoked=1：账号都没了，留着行只会变成垃圾。
@@ -69,6 +80,9 @@ export class AccountCleanupService {
       );
       await step('ai_usage', () => m.delete(AiUsage, { user_id: userId }));
       await step('user_anime', () => m.delete(UserAnime, { user_id: userId }));
+      await step('user_sticker', () =>
+        m.delete(UserSticker, { user_id: userId }),
+      );
       await step('media_source', () =>
         m.delete(MediaSource, { user_id: userId }),
       );
@@ -85,8 +99,8 @@ export class AccountCleanupService {
       return removed;
     });
 
-    // 头像清理放在事务**之后**：MinIO 不参与数据库事务，
-    // 放事务里失败会把已删的行回滚，而对象存储的状态又回不来，反而更乱。
+    // 头像与收藏表情文件清理放在事务**之后**：对象存储/本地磁盘不参与数据库事务，
+    // 放事务里失败会把已删的行回滚，反而更乱。
     if (avatar) {
       try {
         await this.minioService.removeObject(avatar);
@@ -96,6 +110,13 @@ export class AccountCleanupService {
             e instanceof Error ? e.message : e
           }`,
         );
+      }
+    }
+    for (const fileName of stickerFiles) {
+      try {
+        await unlink(join(STICKER_UPLOAD_DIR, fileName));
+      } catch {
+        /* best-effort */
       }
     }
 

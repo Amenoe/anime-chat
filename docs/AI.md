@@ -7,7 +7,7 @@
 > - 面试讲法（非工程文档，AI 助手不用读）：[`ai-interview-pitch.md`](./ai-interview-pitch.md)
 > - 服务仓级规则：[`anime-ai/AGENTS.md`](../../anime-ai/AGENTS.md)
 >
-> 状态（截至 2026-11-29）：对话 MVP、5 工具、RAG（`hybrid`）、系列级知识（TMDB）、用户追番口味注入、AI 会话审阅及 `AI_CORPUS_META_TAGS_WEIGHT` / 24 条 v2 评测集均已落地（待连 Qdrant 重导重测）。未做：台词 RAG、弹幕库、M6 Workflow。
+> 状态（截至 2026-12-11）：对话 MVP、6 工具（含 `get_anime_detail` 单番详情与角色、按需注册 `search_knowledge`）、模糊找番渐进式漏斗交互、RAG（`hybrid`）、系列级知识（TMDB）、用户追番口味注入、AI 会话审阅及 `AI_CORPUS_META_TAGS_WEIGHT` / 24 条 v2 评测集均已落地（待连 Qdrant 重导重测）。未做：台词 RAG、弹幕库、M6 Workflow。
 
 ---
 
@@ -59,7 +59,7 @@ Maven 不在 PATH 时：`export PATH="$PATH:/Users/rain/Java/apache-maven-3.9.9/
 | --- | --- | --- |
 | 前端 | `client/src/views/ai/Ai.vue`、`stores/modules/ai.ts`、`api/ai.ts` | 手写 `fetch` + `ReadableStream` 消费 SSE（不走 axios）；消息列表、番剧卡片、工具轨迹 |
 | 网关 | `server/src/ai/` | `@Res()` 直写 SSE（绕过全局信封）、配额、会话 CRUD、`ai.chat` 埋点、上游不可达 503 并退回配额 |
-| AI 服务 | `anime-ai/src/main/java/com/animeai/` | `ChatService`（编排）、`AnimeTools`（5 个工具）、`KnowledgeService`（RAG）、`TopicScopeGuard`、`TmdbClient` / `SeriesKnowledge` |
+| AI 服务 | `anime-ai/src/main/java/com/animeai/` | `ChatService`（编排）、`AnimeTools`（常驻 5 工具）、`KnowledgeTools`（按需注册 `search_knowledge`）、`KnowledgeService`（RAG）、`TopicScopeGuard`、`TmdbClient` / `SeriesKnowledge` |
 | 数据 | MySQL（会话/配额/埋点）、Qdrant（向量） | 会话与配额在 server；向量在 Qdrant |
 
 ### 2.2 SSE 协议（前后端契约）
@@ -80,18 +80,21 @@ event:done          data:{"conversationId":"...","finishReason":"STOP","model":"
 - 服务端 `finally` 必须发 `done` 或 `error` 并 `res.end()`，否则前端流永远挂着。
 - `X-Conversation-Id` 响应头只在新建会话时由前端读取，否则无法续聊。
 
-### 2.3 工具（5 个）
+### 2.3 工具（6 个）
 
 | 工具 | 数据源 | 用途 |
 | --- | --- | --- |
 | `browse_anime(year?, month?, sort?)` | `GET /v0/subjects?type=2&sort=rank` | **推荐主力**：榜单浏览（实测质量高：攻壳 9.2、星际牛仔 9.1、命运石之门 8.8） |
-| `search_anime(keyword, …)` | `POST /v0/search/subjects` | **只用于用户说出作品名**；`keyword` 必填非空，空串兜底 |
-| `search_knowledge(query, topK?, filters?)` | Qdrant `anime_knowledge` | 模糊回忆（「红发剑士 结局很虐」）；两级降级见 §2.6 |
-| `series_outline(subjectId, season?)` | TMDB | 「前两季讲了什么」；按季遍历 + token 预算 |
-| `find_character_episodes(subjectId, character)` | TMDB | 「某角色第几集出现」；字面匹配译名变体 |
+| `search_anime(keyword, …)` | `POST /v0/search/subjects` | 按标题关键词查找（用户说出作品名，或模糊找番里模型先凭记忆联想候选番名再核验真 `id`）；`keyword` 必填非空，空串兜底 |
+| `get_anime_detail(subjectId)` | `GET /v0/subjects/{id}` + `/characters` | 拉单部番剧完整简介（上限 1500 字）、完整标签、集数与主要角色；模糊找番对高疑似候选二次核对，且透传卡片保证跨轮可见 |
+| `search_knowledge(query, limit?)` | Qdrant `anime_knowledge` | 模糊回忆（「红发剑士 结局很虐」）；位于 `KnowledgeTools`，仅在知识库可用时向模型注册（未配置/关闭/异常熔断 60s 期间不注册，避免空跑重试） |
+| `series_outline(title, season?, seasons?)` | TMDB | 「前两季讲了什么」；按季遍历 + token 预算 |
+| `find_character_episodes(title, character, seasons?)` | TMDB | 「某角色第几集出现」；字面匹配译名变体 |
 
-**模型不产生番剧事实**：回复里的番剧必须来自工具返回的 `subject_id`，前端按 id 渲染卡片。
-这是从根上消除番名幻觉的设计，不要为了「答得快」绕过。
+**模型不产生番剧事实，但允许渐进式回忆排查**：
+- 回复里出现的番剧仍必须来自工具返回的真实 `subject_id`，前端按正文提及的 `id` 渲染封面卡片（未提及有效 `id` 时不再倾倒原始 `tool_results`）。
+- 模糊找番场景下，允许模型先凭自身记忆联想候选番名并用 `search_anime` / `get_anime_detail` 核验；对官方简介未涵盖的招式/名场面允许以「按印象推测、供回忆确认」口吻补充，以「2–4 个候选锚点 + 1–2 个高区分度选择题」逐轮缩小范围（线索极泛或查无沾边时不硬凑卡片，先用 2 个选择题收窄）。
+- `BangumiClient` 列表简介截断上限为 **350 字**、标签 **10 个**（曾为 120 字/5 标签，导致长简介在核心设定出现前被截断）。
 
 > ⚠️ `POST /v0/search/subjects` 的 `keyword` 是**标题字面匹配**，不是语义/标签检索。
 > 实测 `keyword=科幻` 只命中 4 部标题含「科幻」的条目；`keyword=动画 + tag=[科幻]`

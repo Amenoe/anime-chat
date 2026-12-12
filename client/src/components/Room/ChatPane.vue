@@ -3,6 +3,10 @@
     :messages="messages"
     :online-users="onlineUsers"
     :connected="connected"
+    :group-id="groupId"
+    :host-user-id="hostUserId"
+    :self-mute="selfMute"
+    can-transfer-host
     empty-text="还没有消息，来说点什么吧"
     @send="onSend"
     @send-media="onSendMedia"
@@ -14,6 +18,7 @@
 </template>
 
 <script setup lang="ts">
+import type { ChatReplyPreview } from '@/stores/types'
 import { notify } from '@/utils/notify'
 import { useRoomStore } from '@/stores/modules/room'
 import ChatPaneBase from '@/components/Chat/ChatPaneBase.vue'
@@ -27,21 +32,24 @@ const router = useRouter()
 const messages = computed(() => roomStore.messages)
 const connected = computed(() => roomStore.connected)
 const onlineUsers = computed(() => roomStore.onlineUsers)
+const groupId = computed(() => roomStore.group?.group_id || '')
+const hostUserId = computed(() => roomStore.group?.host_user_id || '')
+const selfMute = computed(() => roomStore.selfMute)
 
-function onSend(text: string) {
+function onSend(text: string, replyTo?: ChatReplyPreview | null) {
   if (!connected.value) {
     notify({ type: 'warning', title: '未连接放映室' })
     return
   }
-  roomStore.sendMessage(text)
+  roomStore.sendMessage(text, 'text', replyTo)
 }
 
-function onSendMedia(message: string, type: 'image' | 'audio') {
+function onSendMedia(message: string, type: 'image' | 'audio', replyTo?: ChatReplyPreview | null) {
   if (!connected.value) {
     notify({ type: 'warning', title: '未连接放映室' })
     return
   }
-  roomStore.sendMessage(message, type)
+  roomStore.sendMessage(message, type, replyTo)
 }
 
 async function copyRoomLink() {

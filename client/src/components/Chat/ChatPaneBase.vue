@@ -7,20 +7,29 @@
           <el-tooltip
             v-for="u in onlineUsers"
             :key="u.user_id"
-            :content="u.nickname || '用户'"
+            :content="onlineMemberTooltip(u)"
             placement="bottom"
             effect="dark"
           >
-            <el-avatar class="chat-pane__avatar" :size="28" :src="avatarOf(u.avatar)">
-              {{ (u.nickname || '?').slice(0, 1) }}
-            </el-avatar>
+            <span
+              class="chat-pane__avatar-wrap"
+              :class="{
+                'is-muted': u.is_muted,
+                'is-manageable': canModerateUser(u.user_id, u.role),
+              }"
+              @contextmenu.prevent="openUserMenu($event, u)"
+            >
+              <el-avatar class="chat-pane__avatar" :size="28" :src="avatarOf(u.avatar)">
+                {{ (u.nickname || '?').slice(0, 1) }}
+              </el-avatar>
+            </span>
           </el-tooltip>
         </div>
       </div>
       <slot name="header-extra" />
     </div>
 
-    <div ref="listRef" class="chat-pane__list">
+    <div ref="listRef" class="chat-pane__list" @scroll="closeContextMenus">
       <div v-if="messages.length === 0" class="chat-pane__empty">{{ emptyText }}</div>
       <template v-for="item in messages" :key="item.id">
         <div v-if="item.message_type === 'system'" class="chat-system">
@@ -28,14 +37,67 @@
         </div>
         <div
           v-else
+          :data-msg-id="item.id"
           class="chat-row"
-          :class="{ 'is-self': isSelf(item.user_id), 'is-pending': item.pending }"
+          :class="{
+            'is-self': isSelf(item.user_id),
+            'is-pending': item.pending,
+            'is-highlighted': highlightedMessageId === item.id,
+          }"
         >
-          <el-avatar class="chat-avatar" :size="32" :src="avatarOf(item.avatar)" />
-          <div class="chat-bubble">
+          <span
+            class="chat-avatar-wrap"
+            :class="{ 'is-manageable': canModerateUser(item.user_id, item.role) }"
+            @contextmenu.prevent="openMessageUserMenu($event, item)"
+          >
+            <el-avatar class="chat-avatar" :size="32" :src="avatarOf(item.avatar)" />
+          </span>
+          <div class="chat-bubble" @contextmenu.prevent="openMessageMenu($event, item)">
             <div class="chat-bubble__meta">
-              <span class="chat-bubble__name">{{ item.nickname }}</span>
+              <span
+                class="chat-bubble__name"
+                :class="{ 'is-manageable': canModerateUser(item.user_id, item.role) }"
+                @contextmenu.prevent.stop="onNameContextMenu($event, item)"
+              >
+                {{ item.nickname }}
+              </span>
+              <span v-if="item.role === 'root'" class="chat-role-badge chat-role-badge--admin"
+                >管</span
+              >
+              <span
+                v-else-if="hostUserId && item.user_id === hostUserId"
+                class="chat-role-badge chat-role-badge--host"
+                >房主</span
+              >
               <span class="chat-bubble__time">{{ formatStamp(Number(item.time)) }}</span>
+            </div>
+            <div
+              v-if="item.reply_to"
+              class="chat-reply-quote"
+              :class="{ 'is-deleted': item.reply_to.deleted }"
+              :title="item.reply_to.deleted ? '原消息已不可用' : '点击定位到原消息'"
+              @click.stop="jumpToMessage(item.reply_to)"
+            >
+              <template v-if="item.reply_to.deleted">
+                <span class="chat-reply-quote__deleted">原消息已不可用</span>
+              </template>
+              <template v-else>
+                <span class="chat-reply-quote__author">{{ item.reply_to.nickname }}</span>
+                <span
+                  v-if="item.reply_to.message_type === 'image'"
+                  class="chat-reply-quote__body is-media"
+                >
+                  <img :src="item.reply_to.message" class="chat-reply-quote__thumb" alt="" />
+                  <span>[图片]</span>
+                </span>
+                <span
+                  v-else-if="item.reply_to.message_type === 'audio'"
+                  class="chat-reply-quote__body"
+                >
+                  [语音]
+                </span>
+                <span v-else class="chat-reply-quote__body">{{ item.reply_to.message }}</span>
+              </template>
             </div>
             <div v-if="item.message_type === 'image'" class="chat-bubble__media">
               <el-image
@@ -45,6 +107,15 @@
                 fit="cover"
                 loading="lazy"
               />
+              <button
+                type="button"
+                class="chat-bubble__collect"
+                :disabled="collectingUrl === item.message"
+                title="压缩并收藏到表情包"
+                @click.stop="collectImageAsSticker(item.message)"
+              >
+                {{ collectingUrl === item.message ? '收藏中…' : '存为表情' }}
+              </button>
             </div>
             <button
               v-else-if="item.message_type === 'audio'"
@@ -108,31 +179,82 @@
       </template>
     </div>
 
+    <div v-if="isSelfMuted" class="chat-pane__muted-bar">
+      <span class="chat-pane__muted-dot" />
+      <span>{{ muteBannerText }}</span>
+    </div>
+
+    <div v-if="replyTarget" class="chat-pane__reply-bar">
+      <div class="chat-pane__reply-content">
+        <span class="chat-pane__reply-label">回复 {{ replyTarget.nickname }}：</span>
+        <img
+          v-if="replyTarget.message_type === 'image'"
+          :src="replyTarget.message"
+          class="chat-pane__reply-thumb"
+          alt=""
+        />
+        <span class="chat-pane__reply-text">{{ replyPreviewText(replyTarget) }}</span>
+      </div>
+      <button
+        type="button"
+        class="chat-pane__reply-close"
+        title="取消回复 (Esc)"
+        @click="clearReplyTarget"
+      >
+        ×
+      </button>
+    </div>
+
     <div class="chat-pane__input">
       <div class="chat-pane__editor-wrap">
         <div
           ref="editorRef"
           class="chat-pane__editor"
-          contenteditable="true"
+          :class="{ 'is-drag-over': dragOver, 'is-disabled': isSelfMuted }"
+          :contenteditable="!isSelfMuted"
           role="textbox"
           aria-multiline="true"
           :data-placeholder="editorPlaceholder"
           @input="onEditorInput"
           @keydown="onEditorKeydown"
           @paste="onPaste"
+          @dragover.prevent="onDragOver"
+          @dragleave="onDragLeave"
+          @drop.prevent="onDrop"
           @click="onEditorClick"
         />
         <div class="chat-pane__editor-tools">
-          <el-tooltip content="发送图片（也可直接粘贴）" placement="top">
-            <el-button
-              class="chat-pane__tool"
-              :icon="Picture"
-              circle
-              text
-              :disabled="!connected || sending || recording || recordStarting"
-              @click="pickImage"
-            />
-          </el-tooltip>
+          <StickerPopover
+            ref="stickerPopoverRef"
+            :disabled="!connected || sending || recording || recordStarting || isSelfMuted"
+            @select-sticker="onSelectSticker"
+            @select-emoji="onSelectEmoji"
+          >
+            <template #reference>
+              <el-button
+                class="chat-pane__tool"
+                circle
+                text
+                title="表情包（图片可直接粘贴或拖入发送）"
+                :disabled="!connected || sending || recording || recordStarting || isSelfMuted"
+              >
+                <svg
+                  class="chat-pane__smiley"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <circle cx="12" cy="12" r="9.5" />
+                  <path d="M8.5 14.5c.9 1.6 2.1 2.3 3.5 2.3s2.6-.7 3.5-2.3" />
+                  <circle cx="9" cy="10" r="1" fill="currentColor" stroke="none" />
+                  <circle cx="15" cy="10" r="1" fill="currentColor" stroke="none" />
+                </svg>
+              </el-button>
+            </template>
+          </StickerPopover>
           <el-tooltip :content="recording ? '结束录音' : '录制语音'" placement="top">
             <el-button
               class="chat-pane__tool"
@@ -140,7 +262,7 @@
               :icon="Microphone"
               circle
               text
-              :disabled="!connected || sending || recordStarting"
+              :disabled="!connected || sending || recordStarting || isSelfMuted"
               @click="toggleRecording"
             />
           </el-tooltip>
@@ -158,14 +280,6 @@
       >
         发送
       </el-button>
-      <input
-        ref="imageInput"
-        class="chat-pane__file"
-        type="file"
-        accept="image/*"
-        multiple
-        @change="onImageChange"
-      />
     </div>
 
     <el-image-viewer
@@ -174,19 +288,71 @@
       teleported
       @close="editorPreviewUrl = ''"
     />
+
+    <ChatUserContextMenu
+      :visible="userMenu.visible"
+      :x="userMenu.x"
+      :y="userMenu.y"
+      :group-id="groupId || ''"
+      :is-root="isRoot"
+      :can-transfer-host="canTransferHost"
+      :target="userMenu.target"
+      @close="userMenu.visible = false"
+    />
+
+    <Teleport to="body">
+      <div
+        v-if="messageMenu.visible && messageMenu.item"
+        ref="messageMenuRef"
+        class="chat-msg-ctx"
+        :style="{ left: `${messageMenu.x}px`, top: `${messageMenu.y}px` }"
+        @contextmenu.prevent
+      >
+        <button
+          type="button"
+          class="chat-msg-ctx__btn"
+          :disabled="!connected || isSelfMuted"
+          @click="onMessageMenuReply"
+        >
+          回复
+        </button>
+        <button
+          v-if="messageMenu.item.message_type === 'text'"
+          type="button"
+          class="chat-msg-ctx__btn"
+          @click="onMessageMenuCopy"
+        >
+          复制文字
+        </button>
+        <button
+          v-if="messageMenu.item.message_type === 'image'"
+          type="button"
+          class="chat-msg-ctx__btn"
+          :disabled="collectingUrl === messageMenu.item.message"
+          @click="onMessageMenuCollect"
+        >
+          {{ collectingUrl === messageMenu.item.message ? '正在压缩收藏…' : '收藏为表情' }}
+        </button>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
 import { notify } from '@/utils/notify'
-import type { ChatMessage } from '@/stores/types'
-import type { OnlineMember } from '@/stores/modules/room'
-import { Picture, Microphone } from '@element-plus/icons-vue'
+import type { ChatMessage, ChatReplyPreview } from '@/stores/types'
+import type { OnlineMember, SelfMuteState } from '@/stores/modules/room'
+import { Microphone } from '@element-plus/icons-vue'
 import { useLoginStore } from '@/stores/modules/login'
 import { formatStamp } from '@/utils/date-format'
 import { resolveAvatarUrl } from '@/utils/avatar'
-import { compressImage } from '@/utils/image-compress'
-import { uploadChatMedia } from '@/api/chat'
+import { compressImage, compressSticker, imageExtOf } from '@/utils/image-compress'
+import { copyText } from '@/utils/share'
+import { uploadChatMedia, uploadSticker } from '@/api/chat'
+import ChatUserContextMenu, {
+  type ModerationTarget,
+} from '@/components/Chat/ChatUserContextMenu.vue'
+import StickerPopover from '@/components/Chat/StickerPopover.vue'
 
 /**
  * 聊天面板骨架：放映室与点播室共用。
@@ -200,18 +366,25 @@ const props = withDefaults(
     messages: ChatMessage[]
     onlineUsers: OnlineMember[]
     connected: boolean
+    groupId?: string
+    hostUserId?: string
+    canTransferHost?: boolean
+    selfMute?: SelfMuteState
     placeholder?: string
     emptyText?: string
   }>(),
   {
-    placeholder: '输入消息，Enter 发送',
+    groupId: '',
+    hostUserId: '',
+    canTransferHost: false,
+    placeholder: '输入消息，Enter 发送（支持粘贴/拖拽图片与 GIF）',
     emptyText: '还没有消息，来说点什么吧',
   },
 )
 
 const emit = defineEmits<{
-  send: [text: string]
-  'send-media': [message: string, type: 'image' | 'audio']
+  send: [text: string, replyTo?: ChatReplyPreview | null]
+  'send-media': [message: string, type: 'image' | 'audio', replyTo?: ChatReplyPreview | null]
 }>()
 
 type PendingAudio = {
@@ -233,8 +406,86 @@ const MAX_TEXT = 500
 const loginStore = useLoginStore()
 
 const listRef = ref<HTMLElement | null>(null)
-const imageInput = ref<HTMLInputElement | null>(null)
 const editorRef = ref<HTMLDivElement | null>(null)
+const stickerPopoverRef = ref<InstanceType<typeof StickerPopover> | null>(null)
+const messageMenuRef = ref<HTMLElement | null>(null)
+
+const dragOver = ref(false)
+const collectingUrl = ref('')
+const replyTarget = ref<ChatReplyPreview | null>(null)
+const highlightedMessageId = ref('')
+let highlightTimer: number | undefined
+const nowTick = ref(Date.now())
+let muteTickTimer: number | undefined
+
+const userMenu = reactive<{
+  visible: boolean
+  x: number
+  y: number
+  target: ModerationTarget | null
+}>({
+  visible: false,
+  x: 0,
+  y: 0,
+  target: null,
+})
+
+const messageMenu = reactive<{
+  visible: boolean
+  x: number
+  y: number
+  item: ChatMessage | null
+}>({
+  visible: false,
+  x: 0,
+  y: 0,
+  item: null,
+})
+
+const isRoot = computed(() => loginStore.userInfo?.role === 'root')
+const isCurrentHost = computed(() =>
+  Boolean(props.hostUserId && props.hostUserId === loginStore.userInfo?.user_id),
+)
+
+const isSelfMuted = computed(() => {
+  const m = props.selfMute
+  if (!m?.muted) return false
+  if (m.muted_until != null && m.muted_until <= nowTick.value) return false
+  return true
+})
+
+const muteBannerText = computed(() => {
+  const m = props.selfMute
+  if (!m?.muted) return ''
+  const reasonSuffix = m.reason ? `（原因：${m.reason}）` : ''
+  if (m.muted_until == null) return `你已被本场禁言${reasonSuffix}`
+  const remainSec = Math.max(0, Math.ceil((m.muted_until - nowTick.value) / 1000))
+  const min = Math.floor(remainSec / 60)
+  const sec = remainSec % 60
+  const timeText = min > 0 ? `${min} 分 ${sec} 秒` : `${sec} 秒`
+  return `你已被禁言，剩余 ${timeText}${reasonSuffix}`
+})
+
+watch(
+  () => props.selfMute?.muted_until,
+  (until) => {
+    if (muteTickTimer !== undefined) {
+      window.clearInterval(muteTickTimer)
+      muteTickTimer = undefined
+    }
+    if (until != null && until > Date.now()) {
+      nowTick.value = Date.now()
+      muteTickTimer = window.setInterval(() => {
+        nowTick.value = Date.now()
+        if (until <= nowTick.value && muteTickTimer !== undefined) {
+          window.clearInterval(muteTickTimer)
+          muteTickTimer = undefined
+        }
+      }, 1000)
+    }
+  },
+  { immediate: true },
+)
 
 /** 输入框（contenteditable）里的纯文本，用于字数与发送按钮状态 */
 const editorText = ref('')
@@ -268,13 +519,15 @@ let messageAudio: HTMLAudioElement | null = null
 const pendingAudioId = ref('')
 let pendingAudio: HTMLAudioElement | null = null
 
-const editorPlaceholder = computed(() =>
-  editorImageCount.value > 0 ? '继续输入文字，Enter 发送' : props.placeholder,
-)
+const editorPlaceholder = computed(() => {
+  if (isSelfMuted.value) return '禁言期间无法发言'
+  return editorImageCount.value > 0 ? '继续输入文字，Enter 发送' : props.placeholder
+})
 
 const canSend = computed(
   () =>
     props.connected &&
+    !isSelfMuted.value &&
     !recording.value &&
     !recordStarting.value &&
     !sending.value &&
@@ -282,6 +535,228 @@ const canSend = computed(
 )
 
 const isSelf = (userId: string) => userId === loginStore.userInfo?.user_id
+
+function canModerateUser(targetUserId: string, targetRole?: 'root' | 'user'): boolean {
+  if (!props.groupId || !targetUserId) return false
+  if (!isRoot.value && !isCurrentHost.value) return false
+  if (targetUserId === loginStore.userInfo?.user_id) return false
+  if (targetRole === 'root') return false
+  if (!isRoot.value && props.hostUserId && targetUserId === props.hostUserId) return false
+  return true
+}
+
+function onlineMemberTooltip(u: OnlineMember): string {
+  const tags: string[] = []
+  if (u.role === 'root') tags.push('管理员')
+  else if (u.is_host) tags.push('房主')
+  if (u.is_muted) tags.push('已禁言')
+  const base = u.nickname || '用户'
+  const suffix = tags.length ? `（${tags.join(' / ')}）` : ''
+  const hint = canModerateUser(u.user_id, u.role) ? ' · 右键管理' : ''
+  return `${base}${suffix}${hint}`
+}
+
+function openUserMenu(e: MouseEvent, member: OnlineMember) {
+  if (!canModerateUser(member.user_id, member.role)) return
+  messageMenu.visible = false
+  userMenu.target = {
+    userId: member.user_id,
+    nickname: member.nickname || '用户',
+    avatar: member.avatar,
+    isHost: Boolean(member.is_host || (props.hostUserId && member.user_id === props.hostUserId)),
+    isMuted: Boolean(member.is_muted),
+    online: true,
+  }
+  userMenu.x = e.clientX
+  userMenu.y = e.clientY
+  userMenu.visible = true
+}
+
+function openMessageUserMenu(e: MouseEvent, item: ChatMessage) {
+  const online = props.onlineUsers.find((u) => u.user_id === item.user_id)
+  const role = online?.role || item.role
+  if (!canModerateUser(item.user_id, role)) return
+  messageMenu.visible = false
+  userMenu.target = {
+    userId: item.user_id,
+    nickname: online?.nickname || item.nickname || '用户',
+    avatar: online?.avatar || item.avatar,
+    isHost: Boolean(online?.is_host || (props.hostUserId && item.user_id === props.hostUserId)),
+    isMuted: Boolean(online?.is_muted),
+    online: Boolean(online),
+  }
+  userMenu.x = e.clientX
+  userMenu.y = e.clientY
+  userMenu.visible = true
+}
+
+function onNameContextMenu(e: MouseEvent, item: ChatMessage) {
+  const online = props.onlineUsers.find((u) => u.user_id === item.user_id)
+  const role = online?.role || item.role
+  if (canModerateUser(item.user_id, role)) {
+    openMessageUserMenu(e, item)
+    return
+  }
+  openMessageMenu(e, item)
+}
+
+function openMessageMenu(e: MouseEvent, item: ChatMessage) {
+  if (!item || item.message_type === 'system' || item.pending) return
+  userMenu.visible = false
+  const menuW = 136
+  const actionCount = item.message_type === 'text' || item.message_type === 'image' ? 2 : 1
+  const menuH = actionCount * 36 + 14
+  const maxX = typeof window !== 'undefined' ? window.innerWidth - menuW - 8 : e.clientX
+  const maxY = typeof window !== 'undefined' ? window.innerHeight - menuH - 8 : e.clientY
+  messageMenu.item = item
+  messageMenu.x = Math.max(8, Math.min(e.clientX, maxX))
+  messageMenu.y = Math.max(8, Math.min(e.clientY, maxY))
+  messageMenu.visible = true
+}
+
+function closeContextMenus() {
+  userMenu.visible = false
+  messageMenu.visible = false
+}
+
+function onGlobalMouseDown(e: MouseEvent) {
+  if (
+    messageMenu.visible &&
+    messageMenuRef.value &&
+    !messageMenuRef.value.contains(e.target as Node)
+  ) {
+    messageMenu.visible = false
+  }
+}
+
+function onGlobalKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && messageMenu.visible) {
+    messageMenu.visible = false
+  }
+}
+
+function clearReplyTarget() {
+  replyTarget.value = null
+}
+
+function replyPreviewText(target: ChatReplyPreview): string {
+  if (target.deleted) return '原消息已不可用'
+  if (target.message_type === 'image') return '[图片]'
+  if (target.message_type === 'audio') {
+    const dur = voiceDurations[target.message]
+    return dur ? `[语音 ${Math.max(1, Math.round(dur))}"]` : '[语音]'
+  }
+  return target.message
+}
+
+function onMessageMenuReply() {
+  const item = messageMenu.item
+  messageMenu.visible = false
+  if (!item || item.pending || !props.connected || isSelfMuted.value) return
+  replyTarget.value = {
+    id: item.id,
+    user_id: item.user_id,
+    nickname: item.nickname || '用户',
+    message: item.message,
+    message_type: item.message_type,
+  }
+  nextTick(() => {
+    editorRef.value?.focus()
+  })
+}
+
+async function onMessageMenuCopy() {
+  const text = messageMenu.item?.message || ''
+  messageMenu.visible = false
+  if (!text) return
+  if (await copyText(text)) {
+    notify({ type: 'success', title: '已复制消息内容' })
+  } else {
+    notify({ type: 'warning', title: '复制失败，请手动选中复制' })
+  }
+}
+
+async function collectImageAsSticker(url: string) {
+  if (!url || collectingUrl.value) return
+  collectingUrl.value = url
+  messageMenu.visible = false
+  try {
+    const resp = await fetch(url)
+    if (!resp.ok) throw new Error('图片读取失败')
+    const rawBlob = await resp.blob()
+    const compressed = await compressSticker(rawBlob)
+    const saved = await uploadSticker(compressed, `sticker.${imageExtOf(compressed.type)}`)
+    stickerPopoverRef.value?.prependSticker(saved)
+    notify({
+      type: saved.duplicated ? 'info' : 'success',
+      title: saved.duplicated ? '该表情已在收藏中' : '已收藏到表情包',
+    })
+  } catch (err: any) {
+    notify({
+      type: 'error',
+      title: '收藏表情失败',
+      message: err?.message || '请稍后重试',
+    })
+  } finally {
+    collectingUrl.value = ''
+  }
+}
+
+function onMessageMenuCollect() {
+  const url = messageMenu.item?.message || ''
+  messageMenu.visible = false
+  void collectImageAsSticker(url)
+}
+
+function jumpToMessage(reply: ChatReplyPreview) {
+  if (!reply?.id || reply.deleted) return
+  const container = listRef.value
+  if (!container) return
+  const safeId = reply.id.replace(/"/g, '\\"')
+  const targetEl = container.querySelector<HTMLElement>(`.chat-row[data-msg-id="${safeId}"]`)
+  if (!targetEl) {
+    notify({ type: 'info', title: '原消息不在当前历史记录中' })
+    return
+  }
+  targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  highlightedMessageId.value = reply.id
+  if (highlightTimer !== undefined) window.clearTimeout(highlightTimer)
+  highlightTimer = window.setTimeout(() => {
+    if (highlightedMessageId.value === reply.id) highlightedMessageId.value = ''
+    highlightTimer = undefined
+  }, 1600)
+}
+
+function onSelectSticker(url: string) {
+  if (!props.connected || isSelfMuted.value || !url) return
+  const currentReply = replyTarget.value
+  replyTarget.value = null
+  emit('send-media', url, 'image', currentReply)
+  scrollToBottom(true)
+}
+
+function onSelectEmoji(ch: string) {
+  if (isSelfMuted.value) return
+  const editor = editorRef.value
+  if (!editor) return
+  editor.focus()
+  const selection = window.getSelection()
+  const inEditor = selection && selection.rangeCount > 0 && editor.contains(selection.anchorNode)
+  if (inEditor && selection) {
+    const range = selection.getRangeAt(0)
+    range.deleteContents()
+    const textNode = document.createTextNode(ch)
+    range.insertNode(textNode)
+    const after = document.createRange()
+    after.setStartAfter(textNode)
+    after.collapse(true)
+    selection.removeAllRanges()
+    selection.addRange(after)
+  } else {
+    editor.appendChild(document.createTextNode(ch))
+  }
+  syncEditorText()
+}
 
 function avatarOf(src?: string) {
   return resolveAvatarUrl(src)
@@ -306,7 +781,17 @@ watch(
 onMounted(() => {
   scrollToBottom()
   primeAllVoiceDurations()
+  window.addEventListener('mousedown', onGlobalMouseDown, true)
+  window.addEventListener('keydown', onGlobalKeyDown)
 })
+
+watch(
+  () => props.groupId,
+  () => {
+    replyTarget.value = null
+    closeContextMenus()
+  },
+)
 
 watch(
   () => props.messages,
@@ -479,6 +964,11 @@ function onEditorInput() {
 
 function onEditorKeydown(e: KeyboardEvent | Event) {
   const ev = e as KeyboardEvent
+  if (ev.key === 'Escape' && replyTarget.value) {
+    ev.preventDefault()
+    replyTarget.value = null
+    return
+  }
   if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
     ev.preventDefault()
     void doSend()
@@ -492,8 +982,12 @@ function onEditorClick(e: MouseEvent) {
   if (img) editorPreviewUrl.value = img.src
 }
 
-/** 直接粘贴图片（截图工具、网页复制图）；粘贴纯文本时去掉外部富文本样式 */
+/** 直接粘贴图片（截图工具、网页复制图，支持 GIF）；粘贴纯文本时去掉外部富文本样式 */
 function onPaste(e: ClipboardEvent) {
+  if (isSelfMuted.value) {
+    e.preventDefault()
+    return
+  }
   const items = e.clipboardData?.items
   if (!items?.length) return
   const files: File[] = []
@@ -519,19 +1013,27 @@ function onPaste(e: ClipboardEvent) {
   }
 }
 
-function pickImage() {
-  if (!props.connected || sending.value || recording.value || recordStarting.value) return
-  imageInput.value?.click()
+function onDragOver(e: DragEvent) {
+  if (isSelfMuted.value) return
+  if (e.dataTransfer?.types?.includes('Files')) {
+    dragOver.value = true
+  }
 }
 
-async function onImageChange(e: Event) {
-  const input = e.target as HTMLInputElement
-  const files = Array.from(input.files || [])
-  // 清空 value，同一张图连选两次也能触发 change
-  input.value = ''
-  for (const file of files) {
-    await addImageFile(file)
-  }
+function onDragLeave() {
+  dragOver.value = false
+}
+
+function onDrop(e: DragEvent) {
+  dragOver.value = false
+  if (isSelfMuted.value) return
+  const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.type.startsWith('image/'))
+  if (!files.length) return
+  void (async () => {
+    for (const file of files) {
+      await addImageFile(file)
+    }
+  })()
 }
 
 // ── 录音 ─────────────────────────────────────────────────────
@@ -704,13 +1206,21 @@ async function doSend() {
     notify({ type: 'warning', title: '聊天服务未连接' })
     return
   }
+  if (isSelfMuted.value) {
+    notify({ type: 'warning', title: muteBannerText.value || '你已被禁言' })
+    return
+  }
   const text = editorText.value.trim()
   const images = collectEditorImages()
   const audios = [...pending.value]
   if (!text && !images.length && !audios.length) return
 
+  let pendingReply = replyTarget.value
+  replyTarget.value = null
+
   if (text) {
-    emit('send', text.slice(0, MAX_TEXT))
+    emit('send', text.slice(0, MAX_TEXT), pendingReply)
+    pendingReply = null
     clearEditorText()
   }
 
@@ -720,8 +1230,9 @@ async function doSend() {
     try {
       for (const image of images) {
         try {
-          const res = await uploadChatMedia(image.blob, 'chat-image.jpg')
-          emit('send-media', res.url, 'image')
+          const res = await uploadChatMedia(image.blob, `chat-image.${imageExtOf(image.blob.type)}`)
+          emit('send-media', res.url, 'image', pendingReply)
+          pendingReply = null
           removeEditorImage(image.id)
         } catch {
           failed += 1
@@ -732,7 +1243,8 @@ async function doSend() {
           const res = await uploadChatMedia(audio.blob, `chat-voice.${audioExtOf(audio.blob.type)}`)
           // 自己发的语音直接用录制时长，列表里不必等 metadata 加载再显示
           voiceDurations[res.url] = audio.duration
-          emit('send-media', res.url, 'audio')
+          emit('send-media', res.url, 'audio', pendingReply)
+          pendingReply = null
           removePending(audio.id)
         } catch {
           failed += 1
@@ -819,6 +1331,10 @@ function toggleVoice(item: ChatMessage) {
 
 onBeforeUnmount(() => {
   disposed = true
+  window.removeEventListener('mousedown', onGlobalMouseDown, true)
+  window.removeEventListener('keydown', onGlobalKeyDown)
+  if (highlightTimer !== undefined) window.clearTimeout(highlightTimer)
+  if (muteTickTimer !== undefined) window.clearInterval(muteTickTimer)
   if (recordTimer !== undefined) window.clearInterval(recordTimer)
   if (recorder && recorder.state !== 'inactive') {
     // 离开页面时不再保留半段录音
@@ -885,12 +1401,12 @@ onBeforeUnmount(() => {
     }
   }
 
-  &__avatar {
+  &__avatar-wrap {
+    position: relative;
+    display: inline-flex;
     flex-shrink: 0;
     margin-left: -6px;
-    border: 2px solid var(--aside-bg-color);
-    background: var(--bg-color);
-    cursor: default;
+    border-radius: 50%;
     transition: transform 0.15s, z-index 0s;
 
     &:first-child {
@@ -901,6 +1417,28 @@ onBeforeUnmount(() => {
       transform: translateY(-2px) scale(1.06);
       z-index: 2;
     }
+
+    &.is-manageable {
+      cursor: context-menu;
+    }
+
+    &.is-muted::after {
+      content: '';
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #e6a23c;
+      border: 1.5px solid var(--aside-bg-color);
+    }
+  }
+
+  &__avatar {
+    flex-shrink: 0;
+    border: 2px solid var(--aside-bg-color);
+    background: var(--bg-color);
   }
 
   &__list {
@@ -997,6 +1535,94 @@ onBeforeUnmount(() => {
     color: var(--font-unactive-color);
   }
 
+  &__muted-bar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 16px 0;
+    padding: 6px 12px;
+    border-radius: 8px;
+    background: rgba(230, 162, 60, 0.14);
+    border: 1px solid rgba(230, 162, 60, 0.35);
+    color: #e6a23c;
+    font-size: 12px;
+  }
+
+  &__muted-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #e6a23c;
+    flex-shrink: 0;
+  }
+
+  &__reply-bar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 16px 0;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border-left: 3px solid var(--primary-color);
+    background: rgba(104, 198, 189, 0.1);
+    color: var(--font-color);
+    font-size: 12px;
+  }
+
+  &__reply-content {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  &__reply-label {
+    flex-shrink: 0;
+    color: var(--primary-color);
+    font-weight: 600;
+  }
+
+  &__reply-thumb {
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    object-fit: cover;
+    flex-shrink: 0;
+  }
+
+  &__reply-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--font-unactive-color);
+  }
+
+  &__reply-close {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--font-unactive-color);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s ease, color 0.15s ease;
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--font-color);
+    }
+  }
+
   &__input {
     flex-shrink: 0;
     display: flex;
@@ -1039,6 +1665,22 @@ onBeforeUnmount(() => {
     &:focus {
       box-shadow: 0 0 0 1px var(--primary-color) inset;
     }
+
+    &.is-drag-over {
+      box-shadow: 0 0 0 1.5px var(--primary-color) inset;
+      background: rgba(104, 198, 189, 0.1);
+    }
+
+    &.is-disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+  }
+
+  &__smiley {
+    width: 15px;
+    height: 15px;
+    display: block;
   }
 
   /* 图片/语音按钮内嵌在输入框左下角 */
@@ -1293,6 +1935,13 @@ onBeforeUnmount(() => {
     }
   }
 
+  &.is-highlighted {
+    .chat-bubble {
+      box-shadow: 0 0 0 2px var(--primary-color);
+      animation: chat-reply-flash 1.6s ease;
+    }
+  }
+
   &.is-self {
     flex-direction: row-reverse;
 
@@ -1307,10 +1956,38 @@ onBeforeUnmount(() => {
   }
 }
 
+.chat-avatar-wrap {
+  display: inline-flex;
+  flex-shrink: 0;
+  border-radius: 50%;
+
+  &.is-manageable {
+    cursor: context-menu;
+  }
+}
+
 .chat-avatar {
   flex-shrink: 0;
   border: 1px solid rgba(104, 198, 189, 0.25);
   background: var(--bg-color);
+}
+
+.chat-role-badge {
+  font-size: 10px;
+  line-height: 1.4;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-weight: 600;
+
+  &--admin {
+    background: rgba(224, 107, 107, 0.18);
+    color: var(--warning-color);
+  }
+
+  &--host {
+    background: rgba(104, 198, 189, 0.18);
+    color: var(--primary-color);
+  }
 }
 
 .chat-bubble {
@@ -1323,7 +2000,7 @@ onBeforeUnmount(() => {
   &__meta {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     margin-bottom: 4px;
   }
 
@@ -1331,6 +2008,10 @@ onBeforeUnmount(() => {
     font-size: 12px;
     font-weight: 600;
     color: var(--primary-color);
+
+    &.is-manageable {
+      cursor: context-menu;
+    }
   }
 
   &__time {
@@ -1346,10 +2027,18 @@ onBeforeUnmount(() => {
     word-break: break-word;
   }
 
-  /* 图片消息：点击由 el-image 的 preview 放大 */
+  /* 图片消息：点击由 el-image 的 preview 放大，悬停/右键可存为表情 */
   &__media {
+    position: relative;
+    display: inline-block;
     max-width: 220px;
     line-height: 0;
+
+    &:hover .chat-bubble__collect,
+    &:focus-within .chat-bubble__collect {
+      opacity: 1;
+      transform: translateY(0);
+    }
 
     :deep(.el-image) {
       display: block;
@@ -1367,6 +2056,106 @@ onBeforeUnmount(() => {
       object-fit: cover;
     }
   }
+
+  &__collect {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    z-index: 2;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: rgba(20, 22, 34, 0.78);
+    color: #fff;
+    font-size: 11px;
+    line-height: 1.3;
+    cursor: pointer;
+    opacity: 0;
+    transform: translateY(2px);
+    backdrop-filter: blur(6px);
+    transition: opacity 0.16s ease, transform 0.16s ease, background 0.16s ease;
+
+    &:hover:not(:disabled) {
+      background: var(--primary-color);
+      color: var(--on-primary);
+      border-color: transparent;
+    }
+
+    &:disabled {
+      opacity: 0.85;
+      cursor: wait;
+    }
+  }
+}
+
+@keyframes chat-reply-flash {
+  0% {
+    background: rgba(104, 198, 189, 0.34);
+  }
+  100% {
+    background: var(--surface-overlay);
+  }
+}
+
+.chat-reply-quote {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border-left: 2px solid var(--primary-color);
+  background: rgba(0, 0, 0, 0.16);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background 0.15s ease;
+
+  &:hover:not(.is-deleted) {
+    background: rgba(104, 198, 189, 0.14);
+  }
+
+  &.is-deleted {
+    cursor: default;
+    opacity: 0.7;
+  }
+
+  &__author {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--primary-color);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  &__body {
+    color: var(--font-unactive-color);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+
+    &.is-media {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+  }
+
+  &__thumb {
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+    object-fit: cover;
+    flex-shrink: 0;
+  }
+
+  &__deleted {
+    font-style: italic;
+    color: var(--font-unactive-color);
+  }
 }
 
 @media (max-width: 768px) {
@@ -1377,12 +2166,17 @@ onBeforeUnmount(() => {
       padding: 8px 12px;
     }
 
-    &__avatar {
+    &__avatar-wrap {
       margin-left: -8px;
     }
 
     &__list {
       padding: 8px 12px;
+    }
+
+    &__muted-bar,
+    &__reply-bar {
+      margin: 6px 12px 0;
     }
 
     &__input {
@@ -1417,6 +2211,53 @@ onBeforeUnmount(() => {
     &__text {
       font-size: 12px;
     }
+
+    &__collect {
+      opacity: 0.92;
+      transform: none;
+    }
   }
+}
+</style>
+
+<style lang="less">
+.chat-msg-ctx {
+  position: fixed;
+  z-index: 3200;
+  min-width: 116px;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--aside-bg-color);
+  border: 1px solid rgba(104, 198, 189, 0.28);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34);
+
+  &__btn {
+    display: block;
+    width: 100%;
+    padding: 6px 14px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--font-color);
+    font-size: 13px;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background: rgba(104, 198, 189, 0.14);
+      color: var(--primary-color);
+    }
+
+    &:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
+  }
+}
+
+.sticker-popover-popper.el-popover.el-popper {
+  padding: 10px 12px;
+  border-radius: 12px;
 }
 </style>
