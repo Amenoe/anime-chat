@@ -41,7 +41,7 @@
 - **播放与聊天**：流媒体 Range 代理、BT 磁力边下边播（qBittorrent）、mkv/HEVC 走 HLS 分片按需转码、内嵌字幕 ASS→VTT（双语合并、字号四档 `60/80/100/120%`）；聊天支持微信式内嵌图片与语音气泡（本地磁盘 + TTL 清理）。
 - **AI 助手**：`/ai` 对话与全局悬浮球 `AiFab`（SSE）、5 个工具（Bangumi + Qdrant `hybrid` RAG + TMDB 分集）、推荐卡片「一起看 / +想看」、用户追番口味标签注入、每日配额、fail-open 话题守卫。
 - **管理端与埋点**：统一 `track_event` 事件流（`v-track` + 后端 `ai.chat`）；`/admin` 五大 Tab（数据看板 / 用户管理 / AI 会话审阅 / 埋点明细与 CSV 导出 / 系统状态与配置白名单热改）；`GET /api/health` + `GET /api/admin/system/health` + 巡检脚本 `scripts/ops/health-check.mjs`。
-- **工程门禁**：`schema.sql` 共 **16 张表**可空库幂等建表；后端 19 套 107 个 Jest 单元测试 + 3 套真实 MySQL E2E（`e2e:auth` 39 / `e2e:admin` 60 / `e2e:core` 20）全部接入 CI 门禁。
+- **工程门禁**：`schema.sql` 共 **16 张表**可空库幂等建表；后端 20 套 110 个 Jest 单元测试 + 3 套真实 MySQL E2E（`e2e:auth` 39 / `e2e:admin` 62 / `e2e:core` 20）全部接入 CI 门禁。
 
 ### 待办 / 待触发
 
@@ -77,6 +77,10 @@
 ## 4. 关键修复与踩坑记录（按时间倒序）
 
 > 保留**根因、解决方案与可复用教训**；已被后续迭代取代的中间过程已合并精简。
+
+### 2026-12-12 · 聊天室消息右键回复与引用跳转
+- **后端持久与防跨房引用**：`group_message` 新增可空列 `reply_to_id`（`varchar(36)` + 索引，生产升级需 `ALTER TABLE group_message ADD COLUMN reply_to_id varchar(36) DEFAULT NULL, ADD KEY IDX_group_message_reply_to (reply_to_id)`）；`ChatGateway.sendGroupMessage` 严格校验被回复消息与当前房间同 `group_id`（防跨房引用泄漏），历史拉取（`chatData` / `joinRoom`）通过 `buildMessageViews` 批量组装 `reply_to` 摘要（避免 N+1，目标缺失时兜底 `deleted: true`）。
+- **前端右键回复与定位高亮**：`ChatPaneBase` 统一消息气泡右键菜单（回复 / 复制文字 / 图片收藏为表情），选择回复后在输入框上方展示被引用条（支持文字/图片缩略图/语音预览与 `Esc`/关闭取消，发送文字/图片/语音/表情包时携带 `reply_to_id` 并清空引用态）；气泡内渲染引用卡片，点击可平滑滚动定位到原消息并闪烁高亮。
 
 ### 2026-12-12 · 聊天室 GIF 动图、预览按钮修复、管理员权控与 QQ 风格表情包收藏
 - **GIF 动图与拖拽发送**：`compressImage` 识别 `image/gif` 时直通保留动画帧（上限 5MB）不再经 Canvas 静态化，`ChatPaneBase` 按 `blob.type` 推导扩展名上传并补齐输入框拖拽发图。

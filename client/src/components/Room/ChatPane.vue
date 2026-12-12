@@ -18,6 +18,7 @@
 </template>
 
 <script setup lang="ts">
+import type { ChatReplyPreview } from '@/stores/types'
 import { notify } from '@/utils/notify'
 import { useRoomStore } from '@/stores/modules/room'
 import ChatPaneBase from '@/components/Chat/ChatPaneBase.vue'
@@ -35,20 +36,20 @@ const groupId = computed(() => roomStore.group?.group_id || '')
 const hostUserId = computed(() => roomStore.group?.host_user_id || '')
 const selfMute = computed(() => roomStore.selfMute)
 
-function onSend(text: string) {
+function onSend(text: string, replyTo?: ChatReplyPreview | null) {
   if (!connected.value) {
     notify({ type: 'warning', title: '未连接放映室' })
     return
   }
-  roomStore.sendMessage(text)
+  roomStore.sendMessage(text, 'text', replyTo)
 }
 
-function onSendMedia(message: string, type: 'image' | 'audio') {
+function onSendMedia(message: string, type: 'image' | 'audio', replyTo?: ChatReplyPreview | null) {
   if (!connected.value) {
     notify({ type: 'warning', title: '未连接放映室' })
     return
   }
-  roomStore.sendMessage(message, type)
+  roomStore.sendMessage(message, type, replyTo)
 }
 
 async function copyRoomLink() {

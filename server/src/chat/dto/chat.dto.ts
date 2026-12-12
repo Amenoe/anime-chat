@@ -11,7 +11,18 @@ export interface GroupMessageDto {
   user_id: string;
   message: string;
   message_type: string;
+  reply_to_id?: string | null;
   time?: number;
+}
+
+/** 被引用/回复消息的摘要视图 */
+export interface GroupMessageReplyView {
+  id: string;
+  user_id: string;
+  nickname: string;
+  message: string;
+  message_type: string;
+  deleted?: boolean;
 }
 
 /** 推送给前端的消息（含用户展示字段） */
@@ -25,6 +36,8 @@ export interface GroupMessageView {
   nickname: string;
   avatar?: string;
   role?: 'root' | 'user';
+  reply_to_id?: string | null;
+  reply_to?: GroupMessageReplyView | null;
 }
 
 export interface OnlineMemberView {

@@ -92,9 +92,11 @@ CREATE TABLE IF NOT EXISTS `group_message` (
   `user_id` varchar(255) NOT NULL,
   `message` text NOT NULL,
   `message_type` varchar(255) NOT NULL DEFAULT 'text',
+  `reply_to_id` varchar(36) DEFAULT NULL,
   `time` bigint NOT NULL,
   PRIMARY KEY (`id`),
-  KEY `IDX_group_message_group_id` (`group_id`)
+  KEY `IDX_group_message_group_id` (`group_id`),
+  KEY `IDX_group_message_reply_to` (`reply_to_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `group_user_map` (
