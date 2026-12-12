@@ -9,6 +9,7 @@
 - 复用现有组件、Pinia store、CSS 主题令牌与 API 封装，不做无关重构。
 - UI 改动除静态检查外，必须在真实浏览器（headless Chrome）验证导航、滚动、亮暗主题与 0 console error。
 - 注释、commit、UI 文案一律中文；汇报验证结果时写明实际执行的命令。
+- **UI 文案克制精简**：面向用户的文案不暴露内部机制（如配额、接口限制/前端排序、底层缓存或技术实现细节），已有直观界面或明确交互指引的功能不加多余解释，状态提示只呈现用户易懂的语义且避免重复展示同一信息。
 
 ## 命令
 
@@ -58,6 +59,10 @@ Vue 3.5（`<script setup lang="ts">`）+ TS 5.8 + Vite 5.4 + Pinia + Vue Router 
 - ⚠️ **动态 DOM 样式**：通过 `createElement` 动态插入的图片等节点不带 Vue scoped `data-v`，规则须用 `:deep(...)`。
 - ⚠️ **Element Plus 暗黑空状态与图标色覆写**：`.el-empty` 在自身类上声明了 `--el-empty-fill-color-0..9` / `--el-svg-monochrome-grey`，写在 `:root` 会被遮蔽，须直接覆写在 `html[data-theme='dark'] .el-empty`；`.el-icon` 内部读 `var(--color)`，改色须同时设置 `--color` 与 `color`。
 - ⚠️ **Less 嵌套 `&` 与 `ResizeObserver`**：组合状态切勿写 `&.collapsed &__icon`（两个 `&` 会重复展开完整父路径）；`ResizeObserver` 触发布局列数/状态更新时包一层 `requestAnimationFrame` 防 Chromium `ResizeObserver loop` 告警。
+- ⚠️ **跨平台样式兼容（Windows / macOS）**：
+  - 鼠标点击焦点边框：Windows Chrome/Edge 在点击 `a`/`button`/Element Plus 触发器时容易误亮 `:focus` / `:focus-visible` 边框；禁止直接给普通按钮或链接写无条件 `:focus` 轮廓，自定义焦点环统一挂在 `html[data-focus-mode='keyboard']` 下（由 `utils/focus-modality.ts` 在按下键盘导航键时开启、指针交互立即清除）。
+  - 层叠上下文与抽屉：`App.vue` 的 `.app-container__main` 含 `opacity` 动画会建立独立 stacking context，所有 `<el-drawer>` 必须带 `append-to-body`（并用响应式 `:size` 适配移动端），否则会被顶层 `fixed` 的 `AppHeader`（头像与主题按钮）遮挡重叠。
+  - 桌面端一屏适配：播放页（`VodRoom` / `Room`）须以 `flex: 1; min-height: 0` 约束播放器高度，避免 1920×1080 等常见桌面视口下底部控制栏被裁切需要滚动。
 
 ### 5. 播放、管理端与全局悬浮球（`AiFab`）
 

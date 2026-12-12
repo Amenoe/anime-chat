@@ -1187,7 +1187,12 @@ async function loadAll() {
   loading.value = false
 }
 
-onMounted(loadAll)
+onMounted(async () => {
+  if (loginStore.token && !isRoot.value) {
+    await loginStore.syncUserInfo(true)
+  }
+  await loadAll()
+})
 
 /** 后端按天返回是**倒序**（最新在前），画图要正序 */
 const ascDaily = computed(() => [...trackDaily.value].reverse())

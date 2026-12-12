@@ -1,5 +1,8 @@
 <template>
-  <div class="anime-player" :class="{ 'anime-player--controlled': controlled }">
+  <div
+    class="anime-player"
+    :class="{ 'anime-player--controlled': controlled, 'anime-player--fit': fitContainer }"
+  >
     <div class="anime-player__stage">
       <div ref="elRef" class="anime-player__el" />
       <button
@@ -78,6 +81,8 @@ const props = defineProps<{
    * 直到数据够用或超过次数上限。
    */
   autoRetry?: boolean
+  /** 桌面端由父级 flex 容器分配剩余高度，避免 1080p 等常见视口下底部控制栏溢出需要滚动 */
+  fitContainer?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -833,6 +838,34 @@ defineExpose({ seekTo, setPaused, setPlaybackRate, getPlaybackRate, getPlayer, c
     max-height: 70vh;
   }
 
+  &--fit {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+
+    .anime-player__stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .anime-player__el {
+      flex: 1;
+      min-height: 0;
+      height: 100%;
+      aspect-ratio: auto;
+      max-height: none;
+    }
+
+    .anime-player__hint,
+    .anime-player__subs {
+      flex-shrink: 0;
+    }
+  }
+
   &__sync-overlay {
     position: absolute;
     left: 50%;
@@ -898,6 +931,22 @@ defineExpose({ seekTo, setPaused, setPlaybackRate, getPlaybackRate, getPlayer, c
 
     &__el {
       max-height: 50vh;
+    }
+
+    &--fit {
+      flex: none;
+      height: auto;
+
+      .anime-player__stage {
+        flex: none;
+      }
+
+      .anime-player__el {
+        flex: none;
+        height: auto;
+        aspect-ratio: 16 / 9;
+        max-height: 50vh;
+      }
     }
   }
 }

@@ -7,7 +7,6 @@
     :host-user-id="hostUserId"
     :self-mute="selfMute"
     empty-text="还没有人说话，打个招呼吧"
-    placeholder="聊天室消息，Enter 发送"
     @send="onSend"
     @send-media="onSendMedia"
   >

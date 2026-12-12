@@ -2,8 +2,9 @@
   <el-drawer
     :model-value="modelValue"
     direction="rtl"
-    size="420px"
+    :size="drawerSize"
     :title="title"
+    append-to-body
     class="search-drawer"
     destroy-on-close
     @update:model-value="emit('update:modelValue', $event)"
@@ -11,22 +12,13 @@
   >
     <div class="search-drawer__body">
       <div class="search-drawer__toolbar">
-        <el-input
-          v-model="localKeyword"
-          size="small"
-          clearable
-          class="search-drawer__kw"
-          placeholder="输入番剧名或关键词（如：恋爱药）"
-          @keyup.enter="triggerSearch"
-        />
-        <el-button type="primary" size="small" :loading="searching" @click="triggerSearch">
-          {{ searching ? '搜索中' : '重搜' }}
-        </el-button>
-        <el-button v-if="isModifiedKeyword" size="small" link @click="resetDefault">
-          恢复默认
+        <span class="search-drawer__hint">
+          {{ searching ? '搜索中，点击线路即可播放' : '点击线路即可切换播放' }}
+        </span>
+        <el-button type="primary" size="small" :loading="searching" @click="emit('retry')">
+          {{ searching ? '搜索中' : '重新搜索' }}
         </el-button>
       </div>
-      <div v-if="searching" class="search-drawer__hint">搜索中，有结果可直接选定（后台继续搜）</div>
       <div v-if="!rows.length && !searching" class="search-drawer__empty">
         <el-empty description="暂无可用站点" />
       </div>
@@ -86,47 +78,16 @@ const props = defineProps<{
   creating: boolean
   currentSourceKey: string
   title: string
-  keyword?: string
-  defaultKeyword?: string
 }>()
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   select: [c: PlayCandidate]
-  search: [keyword: string]
+  retry: []
   closed: []
 }>()
 
-const localKeyword = ref(props.keyword || props.defaultKeyword || '')
-
-watch(
-  [() => props.modelValue, () => props.keyword, () => props.defaultKeyword],
-  ([open, kw, defKw]) => {
-    if (open) {
-      localKeyword.value = (kw || defKw || '').trim()
-    }
-  },
-  { immediate: true },
-)
-
-const isModifiedKeyword = computed(() => {
-  const def = (props.defaultKeyword || '').trim()
-  const cur = localKeyword.value.trim()
-  return Boolean(def && cur && cur !== def)
-})
-
-function triggerSearch() {
-  const kw = localKeyword.value.trim() || (props.defaultKeyword || '').trim()
-  localKeyword.value = kw
-  if (kw) emit('search', kw)
-}
-
-function resetDefault() {
-  const def = (props.defaultKeyword || '').trim()
-  if (!def) return
-  localKeyword.value = def
-  emit('search', def)
-}
+const drawerSize = computed(() => (window.innerWidth <= 768 ? '100%' : '420px'))
 
 function candidateKey(c: PlayCandidate) {
   return `${c.kind}::${c.uri}`
@@ -216,18 +177,15 @@ onBeforeUnmount(() => {
   &__toolbar {
     display: flex;
     align-items: center;
-    gap: 8px;
-  }
-
-  &__kw {
-    flex: 1;
-    min-width: 0;
+    justify-content: space-between;
+    gap: 10px;
   }
 
   &__hint {
+    flex: 1;
+    min-width: 0;
     font-size: 12px;
     color: var(--primary-color);
-    padding: 0 2px 4px;
   }
 
   &__empty {

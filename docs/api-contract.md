@@ -409,8 +409,8 @@ TypeORM 的 mysql 驱动开了 `bigNumberStrings`，COUNT/SUM 回来是字符串
 UPDATE `user` SET role = 'root' WHERE username = '你的用户名';
 ```
 
-改完需**重新登录**：`userInfo`（含 role）缓存在 localStorage，不重登看不到
-侧边栏的「管理看板」入口。前端隐藏入口**不是安全边界**，真正的判定在后端
+改完无需强制重新登录：前端在 `POST /api/auth/refresh` 换发 token、页面刷新或切回前台时均会静默同步最新 `userInfo`（含 `role`），
+侧边栏的「管理看板」入口会自动刷新。前端隐藏入口**不是安全边界**，真正的判定在后端
 `RootGuard`，直接敲 `/admin` 会被 403。
 
 ## 6. 建表策略

@@ -44,9 +44,10 @@ export function discardGuest(accessToken?: string) {
   })
 }
 
-export function getUserInfo(userid: string) {
+export function getUserInfo(userid: string, opts?: { silentError?: boolean }) {
   return request.get<IUserInfo>({
     url: `/user/${userid}`,
+    ...(opts?.silentError ? { silentError: true } : {}),
   })
 }
 

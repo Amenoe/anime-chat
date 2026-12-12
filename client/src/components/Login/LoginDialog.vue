@@ -13,7 +13,7 @@
       type="warning"
       :closable="false"
       show-icon
-      title="当前为随机游客账号且未设置密码，切换账号后将无法登回当前账号"
+      title="当前为未设密码的游客账号，切换后无法找回"
     />
     <el-form
       ref="loginRef"
@@ -27,7 +27,7 @@
         <el-input
           v-model="loginForm.username"
           prefix-icon="User"
-          placeholder="请输入用户名（支持中文或英文账号）"
+          placeholder="请输入用户名"
         ></el-input>
       </el-form-item>
       <el-form-item prop="password">

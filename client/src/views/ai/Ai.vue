@@ -8,9 +8,9 @@
     -->
     <AuthGate
       v-if="!isLogin"
-      title="登录后使用 番剧助手"
-      desc="番剧助手会读取你的对话历史，并计入每日对话配额，所以需要先登录。"
-      hint="不登录也可以用「搜索」和首页浏览找番"
+      title="登录后使用番剧助手"
+      desc="登录后即可开始对话并保存历史记录"
+      hint="也可通过首页和搜索找番"
     >
       <template #icon>
         <el-icon><MagicStick /></el-icon>
@@ -79,9 +79,7 @@
           >
             <el-icon class="ai-welcome__icon"><MagicStick /></el-icon>
             <h2 class="ai-welcome__title">番剧助手</h2>
-            <p class="ai-welcome__desc">
-              我可以帮你找番、推荐番。推荐结果里的卡片都来自 Bangumi 实时检索，点击可进详情页。
-            </p>
+            <p class="ai-welcome__desc">告诉我你想看什么类型的番，帮你找番和推荐</p>
             <div class="ai-welcome__chips">
               <button
                 v-for="s in suggestions"
@@ -107,7 +105,7 @@
             maxlength="2000"
             show-word-limit
             :disabled="store.streaming"
-            placeholder="问问看，比如「推荐几部高分科幻番」；Enter 发送，Shift+Enter 换行"
+            placeholder="想看什么番？Enter 发送"
             @keydown.enter="onEnter"
           />
           <div class="ai-main__actions">
