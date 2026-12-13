@@ -36,4 +36,13 @@ export class SearchOneDto {
   @IsOptional()
   @IsString()
   subscriptionName?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  tier?: number;
+
+  @IsOptional()
+  @IsObject()
+  channelTiers?: Record<string, number>;
 }

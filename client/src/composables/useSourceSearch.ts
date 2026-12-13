@@ -26,6 +26,8 @@ export type SearchRow = {
   name: string
   factoryId: string
   iconUrl: string
+  tier?: number
+  channelTiers?: Record<string, number>
   status: RowStatus
   error?: string
   candidates: PlayCandidate[]
@@ -41,8 +43,8 @@ export function candidateKey(c: PlayCandidate) {
 const AUTO_PLAY_TIMEOUT = 10000
 
 /** 持久缓存 key：按番剧 + 集数，跨会话复用搜索结果 */
-const SOURCE_PERSIST_PREFIX = 'room-source-cache:v2:'
-const LEGACY_SOURCE_PERSIST_PREFIX = 'room-source-cache:v1:'
+const SOURCE_PERSIST_PREFIX = 'room-source-cache:v3:'
+const LEGACY_SOURCE_PERSIST_PREFIX = 'room-source-cache:v2:'
 
 export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
   const roomStore = useRoomStore()
@@ -242,6 +244,15 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
         sourceName: c.sourceName || siteName,
       })
     }
+    autoQueue.value.sort((a, b) => {
+      const ka = a.kind === 'stream' ? 0 : 1
+      const kb = b.kind === 'stream' ? 0 : 1
+      if (ka !== kb) return ka - kb
+      const ta = typeof a.tier === 'number' ? a.tier : 2
+      const tb = typeof b.tier === 'number' ? b.tier : 2
+      if (ta !== tb) return ta - tb
+      return (b.score || 0) - (a.score || 0)
+    })
     if (autoMode.value) void drainAutoQueue()
   }
 
@@ -431,6 +442,8 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
                 name: e.name,
                 factoryId: e.factoryId,
                 iconUrl: e.iconUrl,
+                tier: e.tier,
+                channelTiers: e.channelTiers,
                 searchConfig: e.searchConfig || {},
                 subscriptionName: e.subscriptionName,
               }
@@ -439,6 +452,8 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
                 name: e.name,
                 factoryId: e.factoryId,
                 iconUrl: e.iconUrl,
+                tier: e.tier,
+                channelTiers: e.channelTiers,
                 status: 'pending' as RowStatus,
                 candidates: [],
                 searchConfig: e.searchConfig || {},
@@ -492,6 +507,8 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
           name: e.name,
           factoryId: e.factoryId,
           iconUrl: e.iconUrl,
+          tier: e.tier,
+          channelTiers: e.channelTiers,
           status: 'pending' as RowStatus,
           candidates: [],
           searchConfig: e.searchConfig || {},
@@ -521,6 +538,8 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
                 episodeSort: sort,
                 altKeyword: isCustomKeyword ? undefined : homeStore.animeDetail?.name,
                 subscriptionName: row.subscriptionName,
+                tier: row.tier,
+                channelTiers: row.channelTiers,
               })) || []
             if (token !== searchToken) return
             patchRow(i, {
@@ -651,6 +670,9 @@ export function useSourceSearch(opts?: { clearPlayerHint?: () => void }) {
           bangumiId: bangumiId.value || undefined,
           episodeSort: epSort,
           groupId,
+          factoryId: c.factoryId,
+          sourceName: c.sourceName,
+          apiParams: c.apiParams,
         })
         sessionId = s.id
         playMode = s.playMode || 'stream'

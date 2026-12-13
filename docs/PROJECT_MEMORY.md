@@ -41,7 +41,7 @@
 - **播放与聊天**：流媒体 Range 代理、BT 磁力边下边播（qBittorrent）、mkv/HEVC 走 HLS 分片按需转码、内嵌字幕 ASS→VTT（双语合并、字号四档 `60/80/100/120%`）；聊天支持微信式内嵌图片与语音气泡（本地磁盘 + TTL 清理）。
 - **AI 助手**：`/ai` 对话与全局悬浮球 `AiFab`（SSE）、5 个工具（Bangumi + Qdrant `hybrid` RAG + TMDB 分集）、推荐卡片「一起看 / +想看」、用户追番口味标签注入、每日配额、fail-open 话题守卫。
 - **管理端与埋点**：统一 `track_event` 事件流（`v-track` + 后端 `ai.chat`）；`/admin` 五大 Tab（数据看板 / 用户管理 / AI 会话审阅 / 埋点明细与 CSV 导出 / 系统状态与配置白名单热改）；`GET /api/health` + `GET /api/admin/system/health` + 巡检脚本 `scripts/ops/health-check.mjs`。
-- **工程门禁**：`schema.sql` 共 **16 张表**可空库幂等建表；后端 20 套 110 个 Jest 单元测试 + 3 套真实 MySQL E2E（`e2e:auth` 39 / `e2e:admin` 62 / `e2e:core` 20）全部接入 CI 门禁。
+- **工程门禁**：`schema.sql` 共 **16 张表**可空库幂等建表；后端 25 套 121 个 Jest 单元测试 + 3 套真实 MySQL E2E（`e2e:auth` 39 / `e2e:admin` 62 / `e2e:core` 20）全部接入 CI 门禁。
 
 ### 待办 / 待触发
 
@@ -77,6 +77,11 @@
 ## 4. 关键修复与踩坑记录（按时间倒序）
 
 > 保留**根因、解决方案与可复用教训**；已被后续迭代取代的中间过程已合并精简。
+
+### 2026-12-13 · 对齐 Animeko 重构流媒体源解析引擎（模块化拆分 + JSON-API + JSONPath + Schema v2）
+- **根因定位**：对比 [open-ani/animeko](https://github.com/open-ani/animeko) 并实测 `css1.json` 全部 25 个流媒体源，发现原实现存在 4 类核心断层：① `MediaSourceService.fetchAndParse` 优先读了旧版 `exportedMediaSourceDataList`（18 条过期源）而非顶层 schemaVersion 2 `mediaSources`（25 条含 `json-api` 与 `json-path-indexed`）；② 完全不支持 `factoryId: 'json-api'`（忽略了 Tier 0 `稀饭动漫 Next` 与 `AniWatch`）；③ 不支持 `subjectFormatId: 'json-path-indexed'` + `linkTemplate` + MacCMS `player_aaaa` `encrypt=1/2` 解码；④ `createFromStream` 调 `resolvePlayUrl` 时传 `undefined` 丢弃 `searchConfig`，且将显式空 `"referer": ""` 错覆写为站点 origin（导致字节/抖音 CDN 403）、`new RegExp("(?i)...")` 抛错回退。
+- **模块化拆分（`server/src/playback/sources/`）**：按数据源类型与职责拆分为独立文件——`json-api.engine.ts`（三阶段 REST + JSONPath + 源级 `requestInterval` 节流与 429 单次退避 + 60s 同集播放缓存 + API/视频请求头严格隔离）、`web-selector.engine.ts`（`a`/`indexed`/`json-path-indexed` + `linkTemplate` + `PageEvaluator` 解析优先 + `preferShorterName` 前 3 条目回退 + `encrypt=0/1/2` & `playerconfig.js` 解析）、`rss-source.engine.ts`、`json-path.util.ts`、`source-helpers.ts`、`source-health.tracker.ts`（连续失败熔断降权 + 冷却恢复），`SourceSearchService` 收敛为薄编排层；`PlaybackService` 补齐按 `factoryId + sourceName` 回查服务端订阅配置（防 SSRF）、无后缀 HLS 首字节探测与中文路径 URL 百分号编码保护。
+- **前端联动**：`media-catalog-cache.ts` 升级 `media_catalog_entries_v2` 与 `room-source-cache:v3:`，默认按流媒体优先 + `tier` 升序排列站点；`useSourceSearch.ts` 与 `VodPlayer.vue` 透传 `factoryId`/`sourceName`/`apiParams` 与 `tier` 排序。新增 5 套单测（后端共 25 套 121 个通过），真实编译产物直连 `css1.json` 实测 `girigiri愛動漫`、`2k动漫`、`次元方舟`、`叽哔动漫`、`番茄动漫`、`AniWatch` 与 `稀饭动漫 Next` 全链路可解析。
 
 ### 2026-12-12 · 聊天室消息右键回复与引用跳转
 - **后端持久与防跨房引用**：`group_message` 新增可空列 `reply_to_id`（`varchar(36)` + 索引，生产升级需 `ALTER TABLE group_message ADD COLUMN reply_to_id varchar(36) DEFAULT NULL, ADD KEY IDX_group_message_reply_to (reply_to_id)`）；`ChatGateway.sendGroupMessage` 严格校验被回复消息与当前房间同 `group_id`（防跨房引用泄漏），历史拉取（`chatData` / `joinRoom`）通过 `buildMessageViews` 批量组装 `reply_to` 摘要（避免 N+1，目标缺失时兜底 `deleted: true`）。

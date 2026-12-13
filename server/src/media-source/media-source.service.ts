@@ -37,6 +37,8 @@ export type ParsedMediaSourceEntry = {
   name: string;
   description: string;
   iconUrl: string;
+  tier?: number;
+  channelTiers?: Record<string, number>;
   searchConfig: Record<string, any>;
   subscriptionUrl: string;
   subscriptionName: string;
@@ -171,6 +173,8 @@ export class MediaSourceService {
       name: string;
       description: string;
       iconUrl: string;
+      tier: number;
+      channelTiers?: Record<string, number>;
       searchUrl: string;
       searchConfig: Record<string, any>;
       subscriptionUrl: string;
@@ -190,6 +194,8 @@ export class MediaSourceService {
       name: string;
       description: string;
       iconUrl: string;
+      tier: number;
+      channelTiers?: Record<string, number>;
       searchUrl: string;
       searchConfig: Record<string, any>;
       subscriptionUrl: string;
@@ -207,7 +213,14 @@ export class MediaSourceService {
         row.last_error = '';
         await this.repo.save(row);
         for (const e of parsed) {
-          const searchUrl = String(e.searchConfig?.searchUrl || '');
+          const searchUrl =
+            e.factoryId === 'json-api'
+              ? String(
+                  e.searchConfig?.search?.request?.url ||
+                    e.searchConfig?.baseUrl ||
+                    '',
+                )
+              : String(e.searchConfig?.searchUrl || '');
           const key = `${row.id}::${e.factoryId}::${e.name}`;
           entries.push({
             key,
@@ -215,6 +228,8 @@ export class MediaSourceService {
             name: e.name,
             description: e.description,
             iconUrl: e.iconUrl,
+            tier: typeof e.tier === 'number' ? e.tier : 2,
+            ...(e.channelTiers ? { channelTiers: e.channelTiers } : {}),
             searchUrl,
             searchConfig: e.searchConfig || {},
             subscriptionUrl: row.url,
@@ -304,9 +319,13 @@ export class MediaSourceService {
       }
     }
 
+    // 对齐 Animeko schemaVersion 2：优先读顶层 `mediaSources`（含 json-api 与最新 json-path-indexed 配置），
+    // 仅在旧版订阅缺少顶层 `mediaSources` 时回退 `exportedMediaSourceDataList.mediaSources`
     const list =
+      (Array.isArray(data?.mediaSources) && data.mediaSources.length
+        ? data.mediaSources
+        : null) ||
       data?.exportedMediaSourceDataList?.mediaSources ||
-      data?.mediaSources ||
       (Array.isArray(data) ? data : null);
 
     if (!Array.isArray(list)) {
@@ -315,11 +334,25 @@ export class MediaSourceService {
 
     const entries: ParsedMediaSourceEntry[] = list.map((raw: any) => {
       const args = raw?.arguments || {};
+      const parsedTier = Number(args.tier);
+      const rawChannelTiers =
+        args.channelTiers && typeof args.channelTiers === 'object'
+          ? (args.channelTiers as Record<string, unknown>)
+          : null;
+      const channelTiers: Record<string, number> = {};
+      if (rawChannelTiers) {
+        for (const [k, v] of Object.entries(rawChannelTiers)) {
+          const n = Number(v);
+          if (Number.isFinite(n)) channelTiers[k] = n;
+        }
+      }
       return {
         factoryId: String(raw?.factoryId || ''),
         name: String(args.name || '未命名源'),
         description: String(args.description || ''),
         iconUrl: String(args.iconUrl || ''),
+        tier: Number.isFinite(parsedTier) ? parsedTier : 2,
+        ...(Object.keys(channelTiers).length ? { channelTiers } : {}),
         searchConfig: args.searchConfig || {},
         subscriptionUrl: url,
         subscriptionName: '',
@@ -333,10 +366,10 @@ export class MediaSourceService {
   private inferKind(entries: ParsedMediaSourceEntry[]): MediaSourceKind {
     if (!entries.length) return 'mixed';
     const ids = new Set(entries.map((e) => e.factoryId));
-    if (ids.size === 1 && ids.has('rss')) return 'rss';
-    if (ids.size === 1 && ids.has('web-selector')) return 'web';
+    const isStreamFactory = (id: string) =>
+      id === 'web-selector' || id === 'json-api';
     if ([...ids].every((id) => id === 'rss')) return 'rss';
-    if ([...ids].every((id) => id === 'web-selector')) return 'web';
+    if ([...ids].every(isStreamFactory)) return 'web';
     return 'mixed';
   }
 

@@ -115,8 +115,8 @@ export const playbackConfig = {
   searchSourceTimeoutMs: Number(
     process.env.PLAYBACK_SEARCH_SOURCE_TIMEOUT_MS || 8000,
   ),
-  /** 并行探测的 web 源数量上限 */
-  searchMaxWebSources: Number(process.env.PLAYBACK_SEARCH_MAX_WEB || 6),
+  /** 并行探测的流媒体源数量上限（json-api + web-selector，按健康度与 tier 排序取前 N 个） */
+  searchMaxWebSources: Number(process.env.PLAYBACK_SEARCH_MAX_WEB || 10),
 };
 
 /**

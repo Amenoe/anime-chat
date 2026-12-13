@@ -1,7 +1,8 @@
 import localCache from '@/utils/cache'
 import type { MediaCatalogEntry } from '@/api/media-source'
 
-const CATALOG_KEY = 'media_catalog_entries'
+const CATALOG_KEY = 'media_catalog_entries_v2'
+const LEGACY_CATALOG_KEY = 'media_catalog_entries'
 const PREF_KEY = 'media_catalog_prefs'
 /** 缓存 12 小时 */
 const TTL_MS = 12 * 60 * 60 * 1000
@@ -17,10 +18,11 @@ function catalogKey(userId: string) {
   return `${CATALOG_KEY}:${userId}`
 }
 
-/** 清掉旧版无用户维度的缓存，避免它继续被当成当前账号的数据 */
-function dropLegacyCache() {
+/** 清掉旧版缓存（无用户维度或 v1 缺少 tier/json-api 字段），避免阻塞新源生效 */
+function dropLegacyCache(userId?: string) {
   try {
-    localCache.delCache(CATALOG_KEY)
+    localCache.delCache(LEGACY_CATALOG_KEY)
+    if (userId) localCache.delCache(`${LEGACY_CATALOG_KEY}:${userId}`)
   } catch {
     /* localStorage 不可用时忽略 */
   }
@@ -47,7 +49,7 @@ const defaultPrefs = (): CatalogPrefs => ({
 })
 
 export function loadCatalogCache(userId?: string): MediaCatalogEntry[] | null {
-  dropLegacyCache()
+  dropLegacyCache(userId)
   if (!userId) return null
   try {
     const raw = localCache.getCache(catalogKey(userId)) as CatalogCachePayload | undefined
@@ -99,7 +101,7 @@ export function saveCatalogPrefs(prefs: CatalogPrefs) {
   localCache.setCache(PREF_KEY, prefs)
 }
 
-/** 合并缓存条目 + 本地偏好（排序 / 启停 / 改名） */
+/** 合并缓存条目 + 本地偏好（排序 / 启停 / 改名）；未自定义顺序的条目按流媒体优先 + tier 升序排列 */
 export function applyCatalogPrefs(
   entries: MediaCatalogEntry[],
   prefs: CatalogPrefs,
@@ -113,7 +115,18 @@ export function applyCatalogPrefs(
       map.delete(k)
     }
   }
-  for (const e of map.values()) ordered.push(e)
+  const remaining = [...map.values()].map((e, idx) => ({
+    e,
+    idx,
+    isRss: e.factoryId === 'rss' ? 1 : 0,
+    tier: typeof e.tier === 'number' && Number.isFinite(e.tier) ? e.tier : 2,
+  }))
+  remaining.sort((a, b) => {
+    if (a.isRss !== b.isRss) return a.isRss - b.isRss
+    if (a.tier !== b.tier) return a.tier - b.tier
+    return a.idx - b.idx
+  })
+  for (const item of remaining) ordered.push(item.e)
 
   return ordered.map((e) => ({
     ...e,
