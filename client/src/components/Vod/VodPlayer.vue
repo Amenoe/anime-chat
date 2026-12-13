@@ -406,7 +406,12 @@ function isStreamUri(uri: string) {
   )
 }
 
-async function beginSession(kind: 'bt' | 'stream', uri: string, titleText?: string) {
+async function beginSession(
+  kind: 'bt' | 'stream',
+  uri: string,
+  titleText?: string,
+  extra?: Pick<PlayCandidate, 'headers' | 'factoryId' | 'sourceName' | 'apiParams'>,
+) {
   if (!isHost.value || creating.value) return
   creating.value = true
   candidates.value = []
@@ -415,7 +420,15 @@ async function beginSession(kind: 'bt' | 'stream', uri: string, titleText?: stri
     const groupId = vodStore.group?.group_id
     const s =
       kind === 'stream'
-        ? await createStreamPlaybackSession({ streamUrl: uri, title: titleText, groupId })
+        ? await createStreamPlaybackSession({
+            streamUrl: uri,
+            title: titleText,
+            groupId,
+            headers: extra?.headers,
+            factoryId: extra?.factoryId,
+            sourceName: extra?.sourceName,
+            apiParams: extra?.apiParams,
+          })
         : await createPlaybackSession({ uri, groupId })
     // 只广播 session_id：成员用自己的 token 拉流
     vodStore.sendControl('set_source', {
@@ -469,7 +482,12 @@ function playManual() {
 
 function playCandidate(c: PlayCandidate) {
   if (!isHost.value) return
-  void beginSession(c.kind === 'stream' ? 'stream' : 'bt', c.uri, c.title)
+  void beginSession(c.kind === 'stream' ? 'stream' : 'bt', c.uri, c.title, {
+    headers: c.headers,
+    factoryId: c.factoryId,
+    sourceName: c.sourceName,
+    apiParams: c.apiParams,
+  })
 }
 
 async function search() {

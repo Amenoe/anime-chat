@@ -33,4 +33,19 @@ export class StreamPlaybackDto {
   @IsOptional()
   @IsString()
   groupId?: string;
+
+  /** 数据源类型（web-selector / json-api），用于在服务端查回完整 searchConfig */
+  @IsOptional()
+  @IsString()
+  factoryId?: string;
+
+  /** 数据源名称，配合 factoryId 查回服务端订阅配置（防 SSRF 且透传 matchVideo / play 阶段） */
+  @IsOptional()
+  @IsString()
+  sourceName?: string;
+
+  /** json-api 播放期按需签发参数（id / subjectId / channel / channelMatch） */
+  @IsOptional()
+  @IsObject()
+  apiParams?: Record<string, string>;
 }

@@ -63,6 +63,9 @@ export type StreamPlaybackBody = {
   bangumiId?: number
   episodeSort?: number
   groupId?: string
+  factoryId?: string
+  sourceName?: string
+  apiParams?: Record<string, string>
 }
 
 export type AutoPlaybackBody = {
@@ -80,11 +83,14 @@ export type PlayCandidate = {
   sourceName: string
   subscriptionName: string
   score: number
+  factoryId?: string
+  tier?: number
   headers?: Record<string, string>
   episodeSort?: number
   channel?: string
-  /** 是否已是 m3u8/mp4；false 表示剧集播放页，点播放时后端再解析 */
+  /** 是否已是 m3u8/mp4；false 表示剧集播放页/API 标识，点播放时后端再解析 */
   resolved?: boolean
+  apiParams?: Record<string, string>
 }
 
 export function createPlaybackSession(data: CreatePlaybackBody) {
@@ -134,6 +140,8 @@ export function searchOneSource(data: {
   episodeSort: number
   altKeyword?: string
   subscriptionName?: string
+  tier?: number
+  channelTiers?: Record<string, number>
 }) {
   return request.post<PlayCandidate[]>({
     url: '/playback/search-one',
