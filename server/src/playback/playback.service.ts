@@ -63,6 +63,8 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
   private timer: NodeJS.Timeout | null = null;
   /** sessionId → 流媒体源请求头 */
   private streamHeaders = new Map<string, Record<string, string>>();
+  /** 无 `.m3u8` 后缀但经首字节探测确认为 HLS 播放列表的会话集合 */
+  private hlsSessionIds = new Set<string>();
   /** 本地文件探测结果缓存（path → 编码信息），避免每次 Range 请求都跑 ffprobe */
   private probeCache = new Map<string, ProbedMedia | null>();
   /** 探测失败后的冷却时间（避免对半截文件反复跑 ffprobe） */
@@ -153,6 +155,8 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
       episodeSort: number;
       altKeyword?: string;
       subscriptionName?: string;
+      tier?: number;
+      channelTiers?: Record<string, number>;
     },
   ): Promise<PlayCandidate[]> {
     return this.sourceSearch.searchOne(body);
@@ -177,6 +181,9 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
         headers: stream.headers,
         bangumiId: dto.bangumiId,
         episodeSort: dto.episodeSort,
+        factoryId: stream.factoryId,
+        sourceName: stream.sourceName,
+        apiParams: stream.apiParams,
       });
     }
 
@@ -208,23 +215,35 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
 
     let headers = { ...(dto.headers || {}) };
 
-    // 播放页 → 真实媒体（对齐 Animeko WebVideoMatcher 阶段）
-    // 必须传入前端 headers（Referer/Cookie），否则部分站解析失败
-    if (!this.looksLikeMedia(url)) {
-      this.logger.log(`resolve play page: ${url.slice(0, 120)}`);
-      const resolved = await this.sourceSearch.resolvePlayUrl(
-        url,
-        undefined,
-        headers,
+    // 播放页 / json-api → 真实媒体（对齐 Animeko ApiVideoMediaResolver + WebVideoMatcher）
+    // 由服务端按 factoryId + sourceName 查回完整 searchConfig，透传 matchVideo / play 阶段配置
+    const needsResolve =
+      dto.factoryId === 'json-api' ||
+      Boolean(dto.apiParams && Object.keys(dto.apiParams).length) ||
+      !this.looksLikeMedia(url);
+
+    if (needsResolve) {
+      this.logger.log(
+        `resolve play source [${dto.factoryId || 'web'}:${
+          dto.sourceName || 'manual'
+        }]: ${url.slice(0, 120)}`,
       );
+      const resolved = await this.sourceSearch.resolvePlayCandidate(userId, {
+        streamUrl: url,
+        factoryId: dto.factoryId,
+        sourceName: dto.sourceName,
+        apiParams: dto.apiParams,
+        headers,
+      });
       if (resolved?.url && this.looksLikeMedia(resolved.url)) {
         url = resolved.url;
-        headers = { ...headers, ...(resolved.headers || {}) };
+        // 以解析阶段产出的请求头为准（严格遵循显式空 Referer 与 json-api 头隔离）
+        headers = resolved.headers ? { ...resolved.headers } : headers;
         this.logger.log(`resolved media: ${url.slice(0, 160)}`);
       } else if (resolved?.url) {
         // 解析出 URL 但扩展名不标准，仍尝试当媒体用
         url = resolved.url;
-        headers = { ...headers, ...(resolved.headers || {}) };
+        headers = resolved.headers ? { ...resolved.headers } : headers;
         this.logger.log(`resolved nonstandard media: ${url.slice(0, 160)}`);
       } else {
         // 禁止把 HTML 播放页当视频流代理（会「创建成功但播不了」）
@@ -232,6 +251,11 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
           '无法从播放页解析出视频地址，请换线路或数据源',
         );
       }
+    }
+
+    let isHls = this.looksLikeHlsPlaylist(url);
+    if (!isHls && !/\.(mp4|mkv|webm|flv|m4v)(\?|$)/i.test(url)) {
+      isHls = await this.probeIsHlsUrl(url, headers);
     }
 
     const session = this.sessionRepo.create({
@@ -255,8 +279,11 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     if (Object.keys(headers).length) {
       this.streamHeaders.set(session.id, headers);
     }
+    if (isHls) {
+      this.hlsSessionIds.add(session.id);
+    }
     // m3u8 → hls（前端加 type=m3u8）；mp4 等仍为 stream progressive
-    const mode = this.looksLikeHlsPlaylist(url) ? 'hls' : 'stream';
+    const mode = isHls ? 'hls' : 'stream';
     return this.toView(session, mode);
   }
 
@@ -384,7 +411,11 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     await this.refreshThrottled(session);
     let mode: 'progressive' | 'stream' | 'hls' = 'progressive';
     if (this.isStreamSession(session)) {
-      mode = this.looksLikeHlsPlaylist(session.source_uri) ? 'hls' : 'stream';
+      mode =
+        this.hlsSessionIds.has(session.id) ||
+        this.looksLikeHlsPlaylist(session.source_uri)
+          ? 'hls'
+          : 'stream';
     } else if (session.local_path) {
       // 探测结果走内存缓存（首探一次 ffprobe），便于返回准确的原画分辨率与可选清晰度列表
       await this.probeLocal(session).catch(() => null);
@@ -1426,11 +1457,60 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
       'User-Agent':
         extra['User-Agent'] ||
         extra['userAgent'] ||
+        extra['user-agent'] ||
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-      ...extra,
+      'Sec-Fetch-Dest': 'video',
+      'Sec-Fetch-Mode': 'no-cors',
+      'Sec-Fetch-Site': 'cross-site',
     };
+    for (const [rawKey, rawVal] of Object.entries(extra)) {
+      const val = rawVal == null ? '' : String(rawVal).trim();
+      if (!val) continue;
+      const lower = rawKey.toLowerCase();
+      if (lower === 'user-agent' || lower === 'useragent') {
+        headers['User-Agent'] = val;
+      } else if (lower === 'referer') {
+        headers.Referer = val;
+      } else {
+        headers[rawKey] = val;
+      }
+    }
     if (rangeHeader) headers.Range = rangeHeader;
     return headers;
+  }
+
+  /** 对无扩展名的签名流媒体 URL 探测前 512 字节，判断是否为 HLS 播放列表 */
+  private async probeIsHlsUrl(
+    url: string,
+    headers: Record<string, string>,
+  ): Promise<boolean> {
+    try {
+      const reqHeaders: Record<string, string> = {
+        'User-Agent':
+          headers['User-Agent'] ||
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+        Range: 'bytes=0-511',
+      };
+      if (headers.Referer?.trim()) reqHeaders.Referer = headers.Referer.trim();
+      const res = await outboundGet<ArrayBuffer>(url, {
+        responseType: 'arraybuffer',
+        headers: reqHeaders,
+        timeout: 4000,
+        maxRedirects: 5,
+        validateStatus: (s) => s >= 200 && s < 400,
+      });
+      const ct = String(res.headers['content-type'] || '').toLowerCase();
+      if (ct.includes('mpegurl')) return true;
+      const buf = Buffer.isBuffer(res.data)
+        ? res.data
+        : res.data instanceof ArrayBuffer
+        ? Buffer.from(new Uint8Array(res.data))
+        : Buffer.from(String(res.data || ''));
+      const head = buf.slice(0, 128).toString('utf8');
+      return head.includes('#EXTM3U');
+    } catch {
+      return false;
+    }
   }
 
   private async proxyRemoteUrl(
@@ -1439,12 +1519,19 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
     rangeHeader?: string,
     accessToken?: string,
   ) {
+    let safeUrl = url;
+    try {
+      safeUrl = new URL(url).toString();
+    } catch {
+      /* keep original */
+    }
     const headers = this.buildRemoteHeaders(session, rangeHeader);
     const treatAsHls =
-      this.looksLikeHlsPlaylist(url) ||
-      // 主 source 若是 m3u8，即使 content-type 怪异也按 playlist 处理
+      this.looksLikeHlsPlaylist(safeUrl) ||
+      // 主 source 若是 m3u8（含首字节探测确认的无后缀 HLS），按 playlist 处理
       (url === session.source_uri &&
-        this.looksLikeHlsPlaylist(session.source_uri));
+        (this.hlsSessionIds.has(session.id) ||
+          this.looksLikeHlsPlaylist(session.source_uri)));
 
     try {
       if (treatAsHls) {
@@ -1452,7 +1539,7 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
         const h = { ...headers };
         delete h.Range;
         delete h.range;
-        const res = await outboundGet<string>(url, {
+        const res = await outboundGet<string>(safeUrl, {
           responseType: 'text',
           headers: h,
           timeout: 60000,
@@ -1462,7 +1549,12 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
         });
         const raw =
           typeof res.data === 'string' ? res.data : String(res.data ?? '');
-        const rewritten = this.rewriteM3u8(raw, url, session.id, accessToken);
+        const rewritten = this.rewriteM3u8(
+          raw,
+          safeUrl,
+          session.id,
+          accessToken,
+        );
         const buf = Buffer.from(rewritten, 'utf8');
         return {
           stream: Readable.from(buf),
@@ -1474,7 +1566,7 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
         };
       }
 
-      const res = await outboundGet(url, {
+      const res = await outboundGet(safeUrl, {
         responseType: 'stream',
         headers,
         timeout: 60000,

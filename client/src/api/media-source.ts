@@ -23,6 +23,8 @@ export type MediaCatalogEntry = {
   name: string
   description: string
   iconUrl: string
+  tier?: number
+  channelTiers?: Record<string, number>
   searchUrl: string
   searchConfig: Record<string, any>
   subscriptionUrl: string
