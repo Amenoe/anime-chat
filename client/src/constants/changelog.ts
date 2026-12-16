@@ -21,6 +21,25 @@ export const CHANGELOG_TAG_LABEL: Record<ChangelogTag, string> = {
 /** 从 v2.0.0 至今的版本更新记录（按时间倒序，新增版本放最前面） */
 export const CHANGELOG_LIST: ChangelogEntry[] = [
   {
+    version: 'v2.5.1',
+    date: '2026-12-16',
+    title: '自动选源提速与稳定性优化',
+    items: [
+      {
+        tag: 'perf',
+        text: '自动选源升级为多站点并发校验，确认可播后再下发画面，减少切源等待与黑屏闪烁',
+      },
+      {
+        tag: 'perf',
+        text: '记住同番最近可用线路，切集或重新进房时优先直连',
+      },
+      {
+        tag: 'fix',
+        text: '过滤部分站点异常短片与限流线路，提升自动起播成功率',
+      },
+    ],
+  },
+  {
     version: 'v2.5.0',
     date: '2026-12-16',
     title: '最近播放焕新与跨设备同步',

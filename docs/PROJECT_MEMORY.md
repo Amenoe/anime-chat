@@ -21,14 +21,14 @@
 | 启动 | `pnpm dev` | `pnpm start:dev` | `mvn spring-boot:run` |
 | 类型检查 | `pnpm type-check` | `pnpm exec tsc --noEmit -p tsconfig.build.json` | `mvn -q -B clean compile` |
 | 构建 | `pnpm build`（type-check + build-only） | `pnpm run build` | `mvn -B package -DskipTests` |
-| 测试 | 无单测框架（UI 靠浏览器实测） | `CI=true pnpm test`（13 套 65 用例）；`pnpm run e2e:{auth,admin,core}` | `mvn test`（`BangumiClientTest` 联网） |
+| 测试 | 无单测框架（UI 靠浏览器实测） | `CI=true pnpm test`（27 套 133 用例）；`pnpm run e2e:{auth,admin,core}` | `mvn test`（`BangumiClientTest` 联网） |
 
 > 环境变量清单分别见 [`../server/README.md`](../server/README.md)、[`../../anime-ai/README.md`](../../anime-ai/README.md) 与 [`DEPLOYMENT.md`](./DEPLOYMENT.md) §6。
 > 提交规范与验证流程见 [`COGNITION_SYNC.md`](./COGNITION_SYNC.md) §8–§9 及 [`../skills/ship-code/SKILL.md`](../skills/ship-code/SKILL.md)（注意 commitlint 禁止 `🔀merge` 且 `subject` 不得以大写词开头）。
 
 ---
 
-## 2. 当前进度（截至 2026-12-01）
+## 2. 当前进度（截至 2026-12-16）
 
 > 生产已上线：**`https://www.rainmory.xyz`**（含 `anime.rainmory.xyz`，`http://8.130.120.172` 保留 80 排障；2C2G + Nginx + systemd + GitHub Actions CI/CD + MySQL E2E 门禁），运维与反代配置见 [`DEPLOYMENT.md`](./DEPLOYMENT.md) 与 [`../scripts/deploy/README.md`](../scripts/deploy/README.md)。
 
@@ -41,7 +41,7 @@
 - **播放与聊天**：流媒体 Range 代理、BT 磁力边下边播（qBittorrent）、mkv/HEVC 走 HLS 分片按需转码、内嵌字幕 ASS→VTT（双语合并、字号四档 `60/80/100/120%`）；聊天支持微信式内嵌图片与语音气泡（本地磁盘 + TTL 清理）。
 - **AI 助手**：`/ai` 对话与全局悬浮球 `AiFab`（SSE）、5 个工具（Bangumi + Qdrant `hybrid` RAG + TMDB 分集）、推荐卡片「一起看 / +想看」、用户追番口味标签注入、每日配额、fail-open 话题守卫。
 - **管理端与埋点**：统一 `track_event` 事件流（`v-track` + 后端 `ai.chat`）；`/admin` 五大 Tab（数据看板 / 用户管理 / AI 会话审阅 / 埋点明细与 CSV 导出 / 系统状态与配置白名单热改）；`GET /api/health` + `GET /api/admin/system/health` + 巡检脚本 `scripts/ops/health-check.mjs`。
-- **工程门禁**：`schema.sql` 共 **16 张表**可空库幂等建表；后端 25 套 121 个 Jest 单元测试 + 3 套真实 MySQL E2E（`e2e:auth` 39 / `e2e:admin` 62 / `e2e:core` 20）全部接入 CI 门禁。
+- **工程门禁**：`schema.sql` 共 **17 张表**可空库幂等建表；后端 27 套 133 个 Jest 单元测试 + 3 套真实 MySQL E2E（`e2e:auth` 39 / `e2e:admin` 62 / `e2e:core` 20）全部接入 CI 门禁。
 
 ### 待办 / 待触发
 
@@ -122,6 +122,10 @@
 - **健康与磁盘监控**：新增 `HealthModule`（公开 `GET /api/health` 查进程+MySQL，异常 503；root `GET /api/admin/system/health` 查内存/磁盘 ≥85% 告警/三类媒体目录/AI & qB/在线数）、巡检脚本 `scripts/ops/health-check.mjs` 与 `/admin` 状态面板；`remote-deploy.sh` 判活切换为 `GET /api/health` 严格 200。
 - **修复 `GET /api/user/:id` 漏挂 JWT 守卫**：补齐 `@UseGuards(AuthGuard('jwt'))`，`e2e:auth` 恢复 24/24。
 - **单测与 CI 门禁**：后端补齐 9 套 40 个离线 Jest 单测；`.github/workflows/ci-cd.yml` 接入前端 `lint`、后端单测与真实 `mysql:8.0` 三套 E2E（`auth` 24 / `admin` 59 / `core` 20），任一失败阻断生产发布。
+
+### 2026-12-16 · 自动选源跨站并发轻探针、429 冷却与假片拦截
+- **根因**：线上日志显示自动选源刚搜完即对 `稀饭动漫 Next` 同集 3 线路连轰 6 次打爆 429，随后落到 `2k动漫`（`encrypt: 3` 整页兜底误抓 665 KB / 6 秒假 MP4），触发 `onPlay` 误关 `autoMode` 导致未切到可用源。
+- **方案与量化效果**：新增 `POST /api/playback/probe` 轻量探针（不建会话不广播、读头即毁流、60s 解析短缓存）+ `JsonApiSourceEngine` 20s 429 冷却 + `WebSelectorSourceEngine` 假片拦截 + 前端 3 站并发赛马（同站串行、上次可用源优先、800ms 高优宽限、`<60s` 不停换源）。实测 3 站并发 **2.46s** 命中正片、探针后建会话 **11ms**、429 冲击减少 **83.3%**、假片与无效会话广播降至 **0**，详表见 [`playback-optimization-2026-12.md`](./playback-optimization-2026-12.md) §6。
 
 ### 2026-11-28 · AI + 放映室闭环 & 管理端收口 & `pnpm build` 修复
 - **放映大厅与追番闭环**：`group` 新增 `cover` 列（**生产升级需 `ALTER TABLE \`group\` ADD COLUMN \`cover\` varchar(512) DEFAULT NULL;`**）；新增公开 `GET /api/rooms/public`（仅暴露 `anime_id > 0 && is_public = 1`）、`/rooms` 大厅与首页「正在放映」；AI 卡片支持「一起看」与「+想看」；`UserAnimeService.update` 按 `watched_episode` 自动流转 `wish → watching → done` 且不回退。
