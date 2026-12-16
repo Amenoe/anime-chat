@@ -11,6 +11,7 @@ import {
   extractBalancedJsonObject,
   extractShortCoreKeyword,
   guessBaseUrl,
+  isLikelyPlaceholderMedia,
   isSubjectNameMatch,
   looksLikeCaptcha,
   looksLikeMedia,
@@ -485,6 +486,7 @@ export class WebSelectorSourceEngine implements MediaSourceSearchEngine {
 
     const sc = this.mergeConfigWithExtraHeaders(searchConfig, extraHeaders);
     if (looksLikeMedia(url)) {
+      if (isLikelyPlaceholderMedia(url)) return null;
       return {
         url,
         headers: this.mergeFinalVideoHeaders(sc, url, extraHeaders),
@@ -570,7 +572,10 @@ export class WebSelectorSourceEngine implements MediaSourceSearchEngine {
     const genericMediaRe =
       /(https?:\/\/[^\s"'<>\\]+?\.(?:mp4|m3u8|mkv|flv)(?:\?[^\s"'<>\\]*)?)/i;
 
-    const tryMatch = (text: string): string | null => {
+    const tryMatch = (
+      text: string,
+      allowGenericFallback = true,
+    ): string | null => {
       const decoded = text
         .replace(/\\u002F/gi, '/')
         .replace(/\\\//g, '/')
@@ -585,23 +590,33 @@ export class WebSelectorSourceEngine implements MediaSourceSearchEngine {
           const m = candidate.match(siteVideoRe);
           if (!m) continue;
           const picked = normalizeMediaUrl(m.groups?.v || m[0] || '');
-          if (picked) return picked;
+          if (picked && !isLikelyPlaceholderMedia(picked)) return picked;
         }
       }
 
+      if (!allowGenericFallback) return null;
+
       const fallback = decoded.match(genericMediaRe);
       if (fallback) {
-        return normalizeMediaUrl(fallback[1] || fallback[0]);
+        const picked = normalizeMediaUrl(fallback[1] || fallback[0]);
+        if (picked && !isLikelyPlaceholderMedia(picked)) return picked;
       }
       return null;
     };
 
     // 1) MacCMS `player_aaaa`（支持 encrypt=0/1/2 与 playerconfig.js 嵌套解析）
     const aaaaJson = extractBalancedJsonObject(html, /player_aaaa\s*=/i);
+    let hasOpaquePlayerAaaa = false;
     if (aaaaJson) {
       try {
         const obj = JSON.parse(aaaaJson) as Record<string, any>;
+        const encrypt = Number(obj?.encrypt || 0);
         const decodedPrimary = this.decodePlayerAaaaUrl(obj);
+        // 页面存在加密/不透明的 player_aaaa（如 encrypt=3）时，正片不可能裸露在整页 HTML 里；
+        // 若这里解不出，禁止后续整页通用正则乱抓页面里的广告/占位 MP4。
+        hasOpaquePlayerAaaa =
+          encrypt >= 3 ||
+          (Boolean(decodedPrimary) && !looksLikeMedia(decodedPrimary));
         const candidates = [decodedPrimary, obj.url_next, obj.link].filter(
           (x): x is string => typeof x === 'string' && x.trim().length > 0,
         );
@@ -609,12 +624,13 @@ export class WebSelectorSourceEngine implements MediaSourceSearchEngine {
           const u = normalizeMediaUrl(c);
           if (
             u &&
+            !isLikelyPlaceholderMedia(u) &&
             (looksLikeMedia(u) || (siteVideoRe && siteVideoRe.test(u)))
           ) {
             return { url: u };
           }
         }
-        const foundInJson = tryMatch(aaaaJson);
+        const foundInJson = tryMatch(aaaaJson, true);
         if (foundInJson) return { url: foundInJson };
 
         // 非直链 token：尝试查站点 `playerconfig.js` 的 `player_list[from].parse`
@@ -625,7 +641,7 @@ export class WebSelectorSourceEngine implements MediaSourceSearchEngine {
             obj.from.trim(),
             decodedPrimary,
             sc,
-            tryMatch,
+            (t) => tryMatch(t, true),
           );
           if (viaPlayerConfig) return viaPlayerConfig;
         }
@@ -636,22 +652,24 @@ export class WebSelectorSourceEngine implements MediaSourceSearchEngine {
       }
     }
 
-    // 2) 直接匹配页面文本
-    const direct = tryMatch(html);
+    // 2) 直接匹配页面文本（存在未解出的加密 player_aaaa 时仅允许站点专属 matchVideoUrl，禁整页兜底）
+    const direct = tryMatch(html, !hasOpaquePlayerAaaa);
     if (direct) return { url: direct };
 
-    // 3) 常见内联播放器字段
-    const playerPatterns = [
-      /<video[^>]+src=["']([^"']+)["']/i,
-      /<source[^>]+src=["']([^"']+)["']/i,
-      /src\s*[:=]\s*["'](https?:[^"']+\.(?:m3u8|mp4)[^"']*)["']/i,
-      /"url"\s*:\s*"((?:https?:)?\\?\/\\?\/[^"]+\.(?:m3u8|mp4)[^"]*)"/i,
-    ];
-    for (const re of playerPatterns) {
-      const m = re.exec(html);
-      if (m?.[1]) {
-        const u = normalizeMediaUrl(m[1]);
-        if (u) return { url: u };
+    // 3) 常见内联播放器字段（排除占位/广告视频；不透明 player_aaaa 页面跳过整页兜底）
+    if (!hasOpaquePlayerAaaa) {
+      const playerPatterns = [
+        /<video[^>]+src=["']([^"']+)["']/i,
+        /<source[^>]+src=["']([^"']+)["']/i,
+        /src\s*[:=]\s*["'](https?:[^"']+\.(?:m3u8|mp4)[^"']*)["']/i,
+        /"url"\s*:\s*"((?:https?:)?\\?\/\\?\/[^"]+\.(?:m3u8|mp4)[^"]*)"/i,
+      ];
+      for (const re of playerPatterns) {
+        const m = re.exec(html);
+        if (m?.[1]) {
+          const u = normalizeMediaUrl(m[1]);
+          if (u && !isLikelyPlaceholderMedia(u)) return { url: u };
+        }
       }
     }
 

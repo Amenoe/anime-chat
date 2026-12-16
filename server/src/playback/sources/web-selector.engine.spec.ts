@@ -201,4 +201,32 @@ describe('WebSelectorSourceEngine', () => {
     );
     expect(viaCfg?.url).toBe('https://real.cdn.test/hls/01/index.m3u8');
   });
+
+  it('rejects opaque encrypt=3 page-wide fallback and placeholder/ad MP4 URLs', async () => {
+    const engine = new WebSelectorSourceEngine(async (url) => {
+      if (url === 'https://www.mutefun.tv/vodplay/2225-2-11.html') {
+        return `<html><script>
+          var player_aaaa={"flag":"play","encrypt":3,"url":"ENCRYPTED_OPAQUE_PAYLOAD"};
+          var adBg = "https://highlight-video.cdn.bcebos.com/video/6s/2fe165b6-125e-11ed-9dfe-6c92bf7d7c14.mp4?v_from_s=bdapp-resbox-hna";
+          var fallbackPromo = "https://promo.example.com/intro.mp4";
+        </script></html>`;
+      }
+      if (url === 'https://www.qkacg.top/vodplay/5403-11-1.html') {
+        return `<html><script>
+          var ad = "https://consumer.huawei.com/content/dam/huawei-cbg-site/cn/mkt/pdp/phones/mate50-pro/video/tvc-video.mp4";
+        </script></html>`;
+      }
+      return '';
+    });
+
+    const mutefun = await engine.resolvePlayUrl(
+      'https://www.mutefun.tv/vodplay/2225-2-11.html',
+    );
+    expect(mutefun).toBeNull();
+
+    const qkacg = await engine.resolvePlayUrl(
+      'https://www.qkacg.top/vodplay/5403-11-1.html',
+    );
+    expect(qkacg).toBeNull();
+  });
 });

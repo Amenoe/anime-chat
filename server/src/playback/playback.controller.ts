@@ -17,6 +17,7 @@ import { Response } from 'express';
 import { createReadStream } from 'fs';
 import { CreatePlaybackDto } from './dto/create-playback.dto';
 import { AutoPlaybackDto } from './dto/auto-playback.dto';
+import { ProbeStreamDto } from './dto/probe-stream.dto';
 import { StreamPlaybackDto } from './dto/stream-playback.dto';
 import { SearchOneDto } from './dto/search-one.dto';
 import { PlaybackService } from './playback.service';
@@ -66,6 +67,12 @@ export class PlaybackController {
       ep,
       altKeyword?.trim(),
     );
+  }
+
+  /** 流媒体候选轻量探针（不建会话、不广播，供自动选源跨站并发赛马筛选） */
+  @Post('probe')
+  probe(@Req() req, @Body() dto: ProbeStreamDto) {
+    return this.playbackService.probeStreamCandidate(req.user.user_id, dto);
   }
 
   /** 单站点搜索（播放抽屉逐源状态） */

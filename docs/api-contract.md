@@ -198,6 +198,7 @@ Body：`{ "status": 0 | 1 }`
 | `POST /api/rooms` — JWT | 新建放映室；支持 `anime_id`、`episode_id?`、`episode_sort?`、`group_name?`、`cover?`（最长 512 字符） |
 | `POST /api/rooms/vod` — JWT | 新建私人点播室（`anime_id = 0`，`{ name? }`，不进公开列表） |
 | `GET /api/rooms/by-key/:seasonId` — JWT | 按房间业务 key 查房间信息，不存在返回 404 |
+| `POST /api/playback/probe` — JWT | 流媒体候选轻量探针（不建会话、不广播房间）：按 `{ streamUrl, headers?, factoryId?, sourceName?, apiParams? }` 解析并轻量校验 HLS 播放列表/首片或 MP4 1KB Range（过滤 429、HTML 错误页与 <5MB 占位假片），返回 `{ ok, rateLimited?, retryAfterMs?, reason?, playMode?, durationSec?, sizeBytes? }`；验证通过的解析结果短缓存 60s 供 `POST /api/playback/sessions/stream` 直接复用 |
 
 ### 3.2 聊天媒体、表情包与房间权控接口
 
