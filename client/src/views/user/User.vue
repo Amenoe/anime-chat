@@ -342,7 +342,7 @@
               <h2 class="section-head__title">最近播放</h2>
               <p class="section-head__sub">自动保留近 30 天本机观影足迹（最多 20 条）</p>
             </div>
-            <el-button plain size="small" @click="refreshRecent">刷新记录</el-button>
+            <el-button plain size="small" @click="onRefreshRecentClick">刷新记录</el-button>
           </div>
 
           <div v-if="recentList.length" class="showcase-grid showcase-grid--recent">
@@ -730,7 +730,7 @@ import { formatStamp, formatUtcString } from '@/utils/date-format'
 import { PASSWORD_HINT, passwordRule } from '@/utils/password'
 import { NICKNAME_HINT, nicknameRule, normalizeNickname } from '@/utils/nickname'
 import { USERNAME_HINT, normalizeUsername, usernameRule } from '@/utils/username'
-import { getPlayHistory, type PlayHistoryItem } from '@/utils/play-history'
+import { getPlayHistory, syncPlayHistory, type PlayHistoryItem } from '@/utils/play-history'
 import { appConfirm } from '@/composables/useConfirm'
 import { resolveAvatarUrl } from '@/utils/avatar'
 import { bangumiImage } from '@/utils/bangumi-image'
@@ -830,8 +830,18 @@ function jumpCollectionFilter(status: UserAnimeStatus) {
   activeName.value = 'collection'
 }
 
-function refreshRecent() {
-  recentList.value = getPlayHistory()
+function refreshRecent(forceSync = false) {
+  const uid = loginStore.userInfo?.user_id
+  recentList.value = getPlayHistory(uid)
+  if (isLogin.value && uid) {
+    void syncPlayHistory(forceSync, uid).then((rows) => {
+      recentList.value = rows
+    })
+  }
+}
+
+function onRefreshRecentClick() {
+  refreshRecent(true)
 }
 
 function formatRelativeTime(ts: number): string {
@@ -1290,7 +1300,7 @@ function ensureTabData(name: TabKey) {
   if (name === 'collection') {
     void loadAllCollection(false)
   } else if (name === 'recent') {
-    refreshRecent()
+    refreshRecent(true)
   } else if (name === 'sources') {
     void loadSources().then(() => loadCatalog(false))
   } else if (name === 'update') {
@@ -1328,7 +1338,7 @@ watch(
     if (!uid || uid === prevUid) return
     guestBannerDismissed.value = false
     syncUpdateForm()
-    refreshRecent()
+    refreshRecent(true)
     catalogRaw.value = []
     sources.value = []
     void loadAllCollection(true)
@@ -1344,7 +1354,8 @@ onMounted(() => {
     ensureTabData(activeName.value)
   }
   if (isLogin.value) {
-    // 预拉追番全量索引与订阅数，让头图统计与工具栏徽章立即可见
+    // 预拉追番全量索引、最近播放与订阅数，让头图统计与工具栏徽章立即可见
+    refreshRecent(false)
     void loadAllCollection(false)
     void loadSources()
   }

@@ -55,6 +55,25 @@ CREATE TABLE IF NOT EXISTS `user_anime` (
   UNIQUE KEY `IDX_user_anime_user_bangumi` (`user_id`,`bangumi_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 最近播放历史（跨设备同步文本元数据与秒级进度；关键帧截图仅存客户端 IndexedDB）
+CREATE TABLE IF NOT EXISTS `user_play_history` (
+  `id` char(36) NOT NULL,
+  `user_id` varchar(255) NOT NULL,
+  `bangumi_id` int NOT NULL,
+  `title` varchar(255) NOT NULL,
+  `cover` varchar(512) NOT NULL DEFAULT '',
+  `episode_sort` float DEFAULT NULL COMMENT '最近观看集号（Bangumi sort，可为小数）',
+  `episode_name` varchar(255) DEFAULT NULL COMMENT '分集标题（可选）',
+  `position_sec` int NOT NULL DEFAULT 0 COMMENT '当前集已观看秒数',
+  `duration_sec` int NOT NULL DEFAULT 0 COMMENT '当前集总时长（秒）',
+  `watched_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '最近播放时间',
+  `create_time` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  `update_time` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `IDX_play_history_user_bangumi` (`user_id`,`bangumi_id`),
+  KEY `IDX_play_history_user_watched` (`user_id`,`watched_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- ─── 聊天 / 放映室 ───────────────────────────────────────────────
 
 -- group：旧聊天室 + 放映室共用表

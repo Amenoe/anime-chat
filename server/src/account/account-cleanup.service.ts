@@ -9,6 +9,7 @@ import { GroupUserMap } from 'src/group/entities/group_user_map.entity';
 import { MediaSource } from 'src/media-source/entities/media-source.entity';
 import { MinioService } from 'src/storage/minio.service';
 import { UserAnime } from 'src/user-anime/entities/user-anime.entity';
+import { PlayHistory } from 'src/play-history/entities/play-history.entity';
 import { AiConversation } from 'src/ai/entities/ai-conversation.entity';
 import { AiMessage } from 'src/ai/entities/ai-message.entity';
 import { AiUsage } from 'src/ai/entities/ai-usage.entity';
@@ -80,6 +81,9 @@ export class AccountCleanupService {
       );
       await step('ai_usage', () => m.delete(AiUsage, { user_id: userId }));
       await step('user_anime', () => m.delete(UserAnime, { user_id: userId }));
+      await step('user_play_history', () =>
+        m.delete(PlayHistory, { user_id: userId }),
+      );
       await step('user_sticker', () =>
         m.delete(UserSticker, { user_id: userId }),
       );

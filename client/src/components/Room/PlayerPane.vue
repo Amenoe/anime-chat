@@ -523,7 +523,7 @@ function recordProgressAndSnapshot(currentTime: number, force = false) {
 
   if (force || now - lastProgressSaveAt >= PROGRESS_SAVE_INTERVAL) {
     lastProgressSaveAt = now
-    updatePlayProgress(aid, currentTime, duration, epSort)
+    updatePlayProgress(aid, currentTime, duration, epSort, force)
   }
 
   if (!video || snapshotBusy) return
