@@ -229,6 +229,23 @@ export function normalizeMediaUrl(raw: string): string | null {
   return u;
 }
 
+/**
+ * 识别常见网站反爬/广告/占位假视频（如 2k动漫 encrypt=3 兜底抓到的 6 秒百度云占位 MP4、
+ * 次元方舟页面里的华为广告视频），防止误判为正片并提前中止自动选源。
+ */
+const PLACEHOLDER_MEDIA_PATTERNS = [
+  /highlight-video\.cdn\.bcebos\.com/i,
+  /\/video\/[1-9]s\//i,
+  /consumer\.huawei\.com\/.*\/tvc-video/i,
+  /\/(?:tvc-video|ad-video|sample-video|test-video|placeholder)\.(?:mp4|m3u8)/i,
+];
+
+export function isLikelyPlaceholderMedia(url: string): boolean {
+  const u = (url || '').trim();
+  if (!u) return false;
+  return PLACEHOLDER_MEDIA_PATTERNS.some((re) => re.test(u));
+}
+
 export function looksLikeMedia(url: string): boolean {
   return (
     /\.(mp4|m3u8|mkv|webm|m4v|flv|ts)(\?|$)/i.test(url) ||

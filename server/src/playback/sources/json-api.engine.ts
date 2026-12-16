@@ -32,7 +32,19 @@ export type JsonApiHttpRequest = {
 
 export type JsonApiHttpExecutor = (
   req: JsonApiHttpRequest,
-) => Promise<{ status: number; data: string }>;
+) => Promise<{ status: number; data: string; retryAfterMs?: number }>;
+
+/**
+ * 源站返回 HTTP 429 限流（或仍处于本进程短冷却期内）时抛出，
+ * 供上层探针与自动选源立即熔断同站剩余线路，避免雪崩重试。
+ */
+export class JsonApiRateLimitError extends Error {
+  readonly rateLimited = true;
+  constructor(readonly sourceName: string, readonly retryAfterMs: number) {
+    super(`HTTP 429 (cooldown ${Math.ceil(retryAfterMs / 1000)}s)`);
+    this.name = 'JsonApiRateLimitError';
+  }
+}
 
 type ParsedJsonApiEpisode = {
   id: string;
@@ -61,10 +73,22 @@ export class JsonApiSourceEngine implements MediaSourceSearchEngine {
   private readonly playCacheTtlMs = 60 * 1000;
   /** 源级请求节流时间戳（对齐 Animeko `JsonApiMediaSource`: 三阶段共用 requestInterval） */
   private readonly lastRequestAt = new Map<string, number>();
+  /** 源级 429 限流冷却截止时间戳，避免自动选源对同站多线路连续轰炸 */
+  private readonly rateLimitedUntil = new Map<string, number>();
 
   constructor(
     private readonly executeHttp: JsonApiHttpExecutor = defaultJsonApiExecutor,
+    private readonly rateLimitCooldownMs = 20_000,
   ) {}
+
+  getRateLimitRemainingMs(sourceName: string): number {
+    const until = this.rateLimitedUntil.get(sourceName) || 0;
+    return Math.max(0, until - Date.now());
+  }
+
+  clearRateLimit(sourceName: string): void {
+    this.rateLimitedUntil.delete(sourceName);
+  }
 
   async search(
     entry: ParsedMediaSourceEntry,
@@ -275,6 +299,7 @@ export class JsonApiSourceEngine implements MediaSourceSearchEngine {
               e instanceof Error ? e.message : e
             }`,
           );
+          if (e instanceof JsonApiRateLimitError) throw e;
           return null;
         }
         if (playJson != null) {
@@ -382,6 +407,13 @@ export class JsonApiSourceEngine implements MediaSourceSearchEngine {
     sourceKey?: string,
     sc?: Record<string, any>,
   ): Promise<unknown> {
+    if (sourceKey) {
+      const remain = this.getRateLimitRemainingMs(sourceKey);
+      if (remain > 0) {
+        throw new JsonApiRateLimitError(sourceKey, remain);
+      }
+    }
+
     const intervalMs = Math.max(
       0,
       Math.min(5000, Number(sc?.requestInterval || 0)),
@@ -397,12 +429,18 @@ export class JsonApiSourceEngine implements MediaSourceSearchEngine {
     };
 
     await throttle(intervalMs);
-    let res = await this.executeHttp(req);
+    const res = await this.executeHttp(req);
     if (res.status === 429) {
-      // 对齐 Animeko：遇到 429 限流退避一次后重试
-      await new Promise((r) => setTimeout(r, Math.max(1200, intervalMs)));
-      if (sourceKey) this.lastRequestAt.set(sourceKey, Date.now());
-      res = await this.executeHttp(req);
+      // 收到 429 立即进入站点级短冷却，不再盲目立刻重试把限流窗口打满
+      const cooldown = Math.min(
+        60_000,
+        Math.max(this.rateLimitCooldownMs, res.retryAfterMs || 0),
+      );
+      if (sourceKey) {
+        this.rateLimitedUntil.set(sourceKey, Date.now() + cooldown);
+        this.lastRequestAt.set(sourceKey, Date.now());
+      }
+      throw new JsonApiRateLimitError(sourceKey || 'json-api', cooldown);
     }
     if (res.status === 404) return null;
     if (res.status < 200 || res.status >= 300) {
@@ -679,7 +717,7 @@ export class JsonApiSourceEngine implements MediaSourceSearchEngine {
 
 async function defaultJsonApiExecutor(
   req: JsonApiHttpRequest,
-): Promise<{ status: number; data: string }> {
+): Promise<{ status: number; data: string; retryAfterMs?: number }> {
   const conf = {
     timeout: req.timeout ?? 12000,
     responseType: 'text' as const,
@@ -691,8 +729,14 @@ async function defaultJsonApiExecutor(
     req.method === 'POST'
       ? await outboundPost<string>(req.url, req.body, conf)
       : await outboundGet<string>(req.url, conf);
+  const rawRetryAfter = Number(res.headers?.['retry-after']);
+  const retryAfterMs =
+    Number.isFinite(rawRetryAfter) && rawRetryAfter > 0
+      ? rawRetryAfter * 1000
+      : undefined;
   return {
     status: res.status,
     data: typeof res.data === 'string' ? res.data : String(res.data ?? ''),
+    retryAfterMs,
   };
 }
