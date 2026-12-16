@@ -18,6 +18,7 @@
           <span>{{ name }}</span>
         </a>
       </nav>
+      <AnnouncementBell />
       <button
         type="button"
         class="mobile-nav__theme"
@@ -66,6 +67,7 @@ import AppHeader from '@/layout/AppHeader.vue'
 import AppConfirmHost from '@/components/AppConfirm/AppConfirmHost.vue'
 import AiFab from '@/components/AiFab/AiFab.vue'
 import LoginDialog from '@/components/Login/LoginDialog.vue'
+import AnnouncementBell from '@/components/Announcement/AnnouncementBell.vue'
 import { ArrowLeft, Moon, Sunny } from '@element-plus/icons-vue'
 import { useRouteStore } from '@/stores/modules/route'
 import { useLoginStore } from '@/stores/modules/login'

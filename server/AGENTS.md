@@ -45,6 +45,7 @@ pnpm run e2e:core    # 放映大厅/追番闭环/聊天媒体/健康检查（20 
 | `account` | `AccountCleanupService.purge`：删号级联清理唯一实现（用户自删与管理删号共用） |
 | `admin` | 用户管理、AI 会话审阅、埋点明细与 CSV 导出、系统配置白名单热改、`admin_audit_log` |
 | `user-anime` | 追番状态与集数进度（自动流转 `wish → watching → done`，进度单调不回退） |
+| `play-history` | 最近播放历史跨设备同步（`user_play_history`，30 天窗口、按番去重、秒级进度与批量合并） |
 | `group` / `room` | 放映室与私人点播室 HTTP（共用 `group` 表；公开大厅过滤 `anime_id > 0 && is_public = 1`） |
 | `chat` | Socket.IO 网关（进房/强同步/聊天/房主转让与解散）+ 聊天媒体本地存储与 TTL 清理 |
 | `playback` | 流媒体 Range 代理、HLS 改写、BT 边下边播（qB）、mkv/HEVC HLS 转码、内嵌字幕、搜源 |

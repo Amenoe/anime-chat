@@ -570,13 +570,17 @@ function relativeTime(time: number) {
 
   &--single {
     grid-template-columns: minmax(300px, 440px);
+
+    .recent-hero {
+      min-height: 162px;
+    }
   }
 }
 
 .recent-hero {
   position: relative;
   min-width: 0;
-  min-height: 168px;
+  min-height: 0;
   height: 100%;
   max-height: 248px;
   border-radius: 14px;
@@ -598,7 +602,7 @@ function relativeTime(time: number) {
     position: relative;
     z-index: 1;
     display: grid;
-    grid-template-columns: 126px minmax(0, 1fr);
+    grid-template-columns: 120px minmax(0, 1fr);
     height: 100%;
     transition: opacity 0.26s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
   }
@@ -606,10 +610,13 @@ function relativeTime(time: number) {
   &__media {
     position: relative;
     height: 100%;
+    min-height: 0;
     overflow: hidden;
     background: var(--box-bg-color);
 
     img {
+      position: absolute;
+      inset: 0;
       width: 100%;
       height: 100%;
       display: block;
@@ -658,12 +665,12 @@ function relativeTime(time: number) {
   }
 
   &__body {
-    padding: 14px 16px 14px 10px;
+    padding: 10px 14px 10px 10px;
     min-width: 0;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 10px;
+    gap: 4px;
     background: radial-gradient(circle at top right, rgba(104, 198, 189, 0.14), transparent 65%);
   }
 
@@ -677,7 +684,8 @@ function relativeTime(time: number) {
   &__badge {
     font-size: 11px;
     font-weight: 700;
-    padding: 2px 8px;
+    line-height: 1.4;
+    padding: 1px 8px;
     border-radius: 999px;
     color: var(--primary-color);
     background: rgba(104, 198, 189, 0.14);
@@ -685,6 +693,7 @@ function relativeTime(time: number) {
 
   &__time {
     font-size: 11px;
+    line-height: 1.3;
     color: var(--font-unactive-color);
     white-space: nowrap;
   }
@@ -695,9 +704,9 @@ function relativeTime(time: number) {
 
   &__title {
     margin: 0;
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 700;
-    line-height: 1.32;
+    line-height: 1.28;
     color: var(--font-color);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -707,9 +716,9 @@ function relativeTime(time: number) {
   }
 
   &__sub {
-    margin: 4px 0 0;
-    font-size: 12px;
-    line-height: 1.35;
+    margin: 2px 0 0;
+    font-size: 11px;
+    line-height: 1.3;
     color: var(--font-unactive-color);
     white-space: nowrap;
     overflow: hidden;
@@ -719,7 +728,7 @@ function relativeTime(time: number) {
   &__progress {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 3px;
   }
 
   &__progress-row {
@@ -728,6 +737,7 @@ function relativeTime(time: number) {
     justify-content: space-between;
     gap: 6px;
     font-size: 11px;
+    line-height: 1.25;
     color: var(--font-unactive-color);
   }
 
@@ -756,7 +766,7 @@ function relativeTime(time: number) {
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding-top: 8px;
+    padding-top: 6px;
     border-top: 1px solid var(--el-border-color-lighter);
   }
 
@@ -771,7 +781,7 @@ function relativeTime(time: number) {
   }
 
   &__cta {
-    padding: 4px 10px;
+    padding: 3px 10px;
     margin-left: auto;
     border: none;
     border-radius: 999px;
@@ -779,6 +789,7 @@ function relativeTime(time: number) {
     color: var(--primary-color);
     font-size: 12px;
     font-weight: 700;
+    line-height: 1.35;
     white-space: nowrap;
     cursor: pointer;
     transition: background-color 0.2s ease, color 0.2s ease;

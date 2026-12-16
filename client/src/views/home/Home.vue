@@ -22,7 +22,7 @@ import HomeList from './components/HomeList.vue'
 import WeeklyTimeline from './components/WeeklyTimeline.vue'
 import RecentPlay from './components/RecentPlay.vue'
 import LiveRooms from './components/LiveRooms.vue'
-import { getPlayHistory } from '@/utils/play-history'
+import { getPlayHistory, syncPlayHistory } from '@/utils/play-history'
 import { listPublicRooms, type PublicRoomItem } from '@/api/room'
 
 const homeStore = useHomeStore()
@@ -38,8 +38,12 @@ const recentList = ref(getPlayHistory())
 const liveRooms = ref<PublicRoomItem[]>([])
 
 onMounted(() => {
+  recentList.value = getPlayHistory()
   if (loginStore.token) {
     void userAnimeStore.ensureStatusIndex().catch(() => undefined)
+    void syncPlayHistory().then((rows) => {
+      recentList.value = rows
+    })
   }
   void listPublicRooms({ limit: 10 })
     .then((rows) => {
@@ -53,8 +57,16 @@ onMounted(() => {
 watch(
   () => loginStore.userInfo?.user_id,
   (uid, prevUid) => {
-    if (uid && uid !== prevUid) {
+    if (!uid) {
+      recentList.value = []
+      return
+    }
+    if (uid !== prevUid) {
+      recentList.value = getPlayHistory(uid)
       void userAnimeStore.ensureStatusIndex(true).catch(() => undefined)
+      void syncPlayHistory(true, uid).then((rows) => {
+        recentList.value = rows
+      })
     }
   },
 )
