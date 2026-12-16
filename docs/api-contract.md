@@ -178,6 +178,17 @@ Body：`{ "status": 0 | 1 }`
 | GET `/api/user-anime` — JWT | 查列表，`?status=` 过滤，按 update_time 倒序 |
 | GET `/api/user-anime/:bangumiId` — JWT | 查单条，无则 `data: null` |
 
+### 3.0 最近播放同步（`user_play_history`）
+
+表：`user_play_history`，唯一约束 `(user_id, bangumi_id)`，索引 `(user_id, watched_at)`；仅同步文本元数据与秒级进度，视频关键帧截图仍保留客户端 `IndexedDB`。
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /api/play-history` — JWT | 查询近 30 天最近播放列表（按 `watched_at` 倒序，最多 20 条） |
+| `PUT /api/play-history` — JWT | 写入/更新单条播放记录或秒级进度（`bangumi_id`、`title?`、`cover?`、`episode_sort?`、`episode_name?`、`position_sec?`、`duration_sec?`、`watched_at?`）；同集保留既有集名与时长，切集自动重置旧进度 |
+| `POST /api/play-history/sync` — JWT | 批量合并客户端本地历史（`items[]` 最多 20 条，仅接受较新记录并忽略 30 天外数据），返回合并后的权威列表 |
+| `DELETE /api/play-history/:bangumiId` — JWT | 删除单条播放历史 |
+
 ### 3.1 放映室 / 点播室接口
 
 | 接口 | 说明 |

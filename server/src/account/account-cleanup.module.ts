@@ -11,6 +11,7 @@ import { PlaybackSession } from 'src/playback/entities/playback-session.entity';
 import { RoomModule } from 'src/room/room.module';
 import { StorageModule } from 'src/storage/storage.module';
 import { UserAnime } from 'src/user-anime/entities/user-anime.entity';
+import { PlayHistory } from 'src/play-history/entities/play-history.entity';
 import { User } from 'src/user/entities/user.entity';
 import { AccountCleanupService } from './account-cleanup.service';
 
@@ -31,6 +32,7 @@ import { AccountCleanupService } from './account-cleanup.service';
       AiConversation,
       AiUsage,
       UserAnime,
+      PlayHistory,
       MediaSource,
       RefreshToken,
       GroupUserMap,
