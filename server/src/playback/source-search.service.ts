@@ -10,7 +10,9 @@ import {
   DEFAULT_BROWSER_UA,
   DEFAULT_SOURCE_TIER,
   extractShortCoreKeyword,
+  isLikelyPlaceholderMedia,
   isSubjectNameMatch,
+  JsonApiRateLimitError,
   JsonApiSourceEngine,
   PlayCandidate,
   ResolvedMedia,
@@ -35,6 +37,12 @@ export class SourceSearchService {
   private readonly rssEngine: RssSourceEngine;
   private readonly webSelectorEngine: WebSelectorSourceEngine;
   private readonly jsonApiEngine: JsonApiSourceEngine;
+  /** 播放解析短时缓存（60s）：探针验证通过后建会话直接复用，避免二次解析/撞 429 */
+  private readonly resolvedCache = new Map<
+    string,
+    { at: number; media: ResolvedMedia }
+  >();
+  private readonly resolvedCacheTtlMs = 60 * 1000;
 
   constructor(private readonly mediaSources: MediaSourceService) {
     const fetchDelegate = (url: string, opts?: SourceFetchTextOptions) =>
@@ -263,11 +271,63 @@ export class SourceSearchService {
     }
   }
 
+  private resolvedCacheKey(
+    userId: string,
+    opts: {
+      streamUrl: string;
+      factoryId?: string;
+      sourceName?: string;
+      apiParams?: Record<string, string>;
+    },
+  ): string {
+    const apiKey = opts.apiParams
+      ? Object.keys(opts.apiParams)
+          .sort()
+          .map((k) => `${k}=${opts.apiParams?.[k] ?? ''}`)
+          .join('&')
+      : '';
+    return `${userId}::${opts.factoryId || ''}::${opts.sourceName || ''}::${
+      opts.streamUrl
+    }::${apiKey}`;
+  }
+
+  /** 探针或流校验判定该解析结果无效（如假片/403）时，主动驱逐短时缓存 */
+  invalidateResolvedCandidate(
+    userId: string,
+    opts: {
+      streamUrl: string;
+      factoryId?: string;
+      sourceName?: string;
+      apiParams?: Record<string, string>;
+    },
+  ): void {
+    this.resolvedCache.delete(this.resolvedCacheKey(userId, opts));
+  }
+
+  /** 回写播放期（解析/探针/拉流）成功状态到健康度跟踪器 */
+  recordPlaybackSuccess(factoryId?: string, sourceName?: string): void {
+    const name = (sourceName || '').trim();
+    const fid = (factoryId || '').trim();
+    if (name && (fid === 'web-selector' || fid === 'json-api')) {
+      this.health.recordSuccess(fid, name);
+    }
+  }
+
+  /** 回写播放期（解析无媒体/假片/429/拉流失败）失败状态，让坏源自动沉底 */
+  recordPlaybackFailure(factoryId?: string, sourceName?: string): void {
+    const name = (sourceName || '').trim();
+    const fid = (factoryId || '').trim();
+    if (name && (fid === 'web-selector' || fid === 'json-api')) {
+      this.health.recordFailure(fid, name);
+    }
+  }
+
   /**
    * 播放期统一解析入口（对齐 Animeko `ApiVideoMediaResolver` + `WebVideoMatcher`）：
    * - 通过 userId 查回服务端订阅配置，避免客户端伪造任意 play URL（防 SSRF）
    * - `json-api`：调用 `JsonApiSourceEngine.resolvePlayback` 实时签发短时效直链
    * - `web-selector`：携带完整 `searchConfig`（matchVideo / userAgent / cookies）解析播放页
+   * - 命中 60s 短时缓存时直接复用（probe → createFromStream 零重复请求）
    */
   async resolvePlayCandidate(
     userId: string,
@@ -279,26 +339,52 @@ export class SourceSearchService {
       headers?: Record<string, string>;
     },
   ): Promise<ResolvedMedia | null> {
+    const cacheKey = this.resolvedCacheKey(userId, opts);
+    const cached = this.resolvedCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < this.resolvedCacheTtlMs) {
+      return cached.media;
+    }
+
     const matchedEntry = await this.findSourceEntry(
       userId,
       opts.factoryId,
       opts.sourceName,
     );
+    const effectiveFactoryId = opts.factoryId || matchedEntry?.factoryId;
+    const effectiveSourceName = opts.sourceName || matchedEntry?.name;
 
-    if (
-      (opts.factoryId === 'json-api' ||
-        matchedEntry?.factoryId === 'json-api') &&
-      matchedEntry &&
-      opts.apiParams
-    ) {
-      return this.jsonApiEngine.resolvePlayback(matchedEntry, opts.apiParams);
+    let resolved: ResolvedMedia | null = null;
+    try {
+      if (
+        (opts.factoryId === 'json-api' ||
+          matchedEntry?.factoryId === 'json-api') &&
+        matchedEntry &&
+        opts.apiParams
+      ) {
+        resolved = await this.jsonApiEngine.resolvePlayback(
+          matchedEntry,
+          opts.apiParams,
+        );
+      } else {
+        resolved = await this.webSelectorEngine.resolvePlayUrl(
+          opts.streamUrl,
+          matchedEntry?.searchConfig,
+          opts.headers,
+        );
+      }
+    } catch (e) {
+      this.recordPlaybackFailure(effectiveFactoryId, effectiveSourceName);
+      if (e instanceof JsonApiRateLimitError) throw e;
+      return null;
     }
 
-    return this.webSelectorEngine.resolvePlayUrl(
-      opts.streamUrl,
-      matchedEntry?.searchConfig,
-      opts.headers,
-    );
+    if (!resolved?.url || isLikelyPlaceholderMedia(resolved.url)) {
+      this.recordPlaybackFailure(effectiveFactoryId, effectiveSourceName);
+      return null;
+    }
+
+    this.resolvedCache.set(cacheKey, { at: Date.now(), media: resolved });
+    return resolved;
   }
 
   /** 兼容直调：将剧集播放页解析为 m3u8 / mp4 */

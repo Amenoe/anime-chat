@@ -23,6 +23,7 @@ import { Group } from '../group/entities/group.entity';
 import { GroupUserMap } from '../group/entities/group_user_map.entity';
 import { CreatePlaybackDto } from './dto/create-playback.dto';
 import { AutoPlaybackDto } from './dto/auto-playback.dto';
+import { ProbeStreamDto } from './dto/probe-stream.dto';
 import { StreamPlaybackDto } from './dto/stream-playback.dto';
 import {
   PlaybackSession,
@@ -35,6 +36,23 @@ import {
 } from './media-transcode.service';
 import { QbittorrentService } from './qbittorrent.service';
 import { PlayCandidate, SourceSearchService } from './source-search.service';
+import { isLikelyPlaceholderMedia, JsonApiRateLimitError } from './sources';
+
+export type ProbeStreamResult = {
+  ok: boolean;
+  rateLimited?: boolean;
+  retryAfterMs?: number;
+  reason?: string;
+  playMode?: 'stream' | 'hls';
+  durationSec?: number;
+  sizeBytes?: number;
+};
+
+/** 探针判定正片 MP4 的最小合理体积（5 MB）：过滤 665 KB 的 6 秒假片/广告片 */
+const MIN_PROBE_MP4_BYTES = 5 * 1024 * 1024;
+/** 探针判定正片 HLS 的最小合理总时长（60s）或分片数（>= 3） */
+const MIN_PROBE_HLS_DURATION_SEC = 60;
+const MIN_PROBE_HLS_SEGMENTS = 3;
 
 type SegmentWaiter = {
   resolve: (path: string) => void;
@@ -202,6 +220,260 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * 流媒体候选轻量探针（不写库、不广播房间、不拉正片）：
+   * 1. 解析播放页/签发直链（命中后写入 60s 短缓存，后续 createFromStream 直接复用）
+   * 2. HLS：拉取 m3u8 校验 #EXTM3U、总时长/分片数，并对首片发 2 字节 Range 确认可达
+   * 3. MP4/直链：发 1KB Range 校验状态、Content-Type 与总大小（拦截假占位短片与报错页）
+   */
+  async probeStreamCandidate(
+    userId: string,
+    dto: ProbeStreamDto,
+  ): Promise<ProbeStreamResult> {
+    let url = (dto.streamUrl || '').trim();
+    if (!/^https?:\/\//i.test(url)) {
+      return { ok: false, reason: 'streamUrl 无效' };
+    }
+
+    let headers: Record<string, string> = { ...(dto.headers || {}) };
+    const needsResolve =
+      dto.factoryId === 'json-api' ||
+      Boolean(dto.apiParams && Object.keys(dto.apiParams).length) ||
+      !this.looksLikeMedia(url);
+
+    if (needsResolve) {
+      try {
+        const resolved = await this.sourceSearch.resolvePlayCandidate(userId, {
+          streamUrl: url,
+          factoryId: dto.factoryId,
+          sourceName: dto.sourceName,
+          apiParams: dto.apiParams,
+          headers,
+        });
+        if (!resolved?.url) {
+          return { ok: false, reason: '无法从播放页解析出有效视频地址' };
+        }
+        url = resolved.url;
+        headers = resolved.headers ? { ...resolved.headers } : headers;
+      } catch (e) {
+        if (e instanceof JsonApiRateLimitError) {
+          return {
+            ok: false,
+            rateLimited: true,
+            retryAfterMs: e.retryAfterMs,
+            reason: '源站限流 (429)',
+          };
+        }
+        return { ok: false, reason: '解析播放地址失败' };
+      }
+    }
+
+    if (isLikelyPlaceholderMedia(url)) {
+      this.sourceSearch.invalidateResolvedCandidate(userId, dto);
+      this.sourceSearch.recordPlaybackFailure(dto.factoryId, dto.sourceName);
+      return { ok: false, reason: '疑似占位/广告视频' };
+    }
+
+    let isHls = this.looksLikeHlsPlaylist(url);
+    if (!isHls && !/\.(mp4|mkv|webm|flv|m4v)(\?|$)/i.test(url)) {
+      isHls = await this.probeIsHlsUrl(url, headers);
+    }
+
+    const result = isHls
+      ? await this.probeHlsMedia(url, headers)
+      : await this.probeDirectMedia(url, headers);
+
+    if (result.ok) {
+      this.sourceSearch.recordPlaybackSuccess(dto.factoryId, dto.sourceName);
+    } else {
+      this.sourceSearch.invalidateResolvedCandidate(userId, dto);
+      this.sourceSearch.recordPlaybackFailure(dto.factoryId, dto.sourceName);
+    }
+    return result;
+  }
+
+  private buildProbeHeaders(
+    extra: Record<string, string>,
+    rangeHeader?: string,
+  ): Record<string, string> {
+    const headers: Record<string, string> = {
+      'User-Agent':
+        extra['User-Agent'] ||
+        extra['userAgent'] ||
+        extra['user-agent'] ||
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+      'Sec-Fetch-Dest': 'video',
+      'Sec-Fetch-Mode': 'no-cors',
+      'Sec-Fetch-Site': 'cross-site',
+    };
+    for (const [rawKey, rawVal] of Object.entries(extra)) {
+      const val = rawVal == null ? '' : String(rawVal).trim();
+      if (!val) continue;
+      const lower = rawKey.toLowerCase();
+      if (lower === 'user-agent' || lower === 'useragent') {
+        headers['User-Agent'] = val;
+      } else if (lower === 'referer') {
+        headers.Referer = val;
+      } else {
+        headers[rawKey] = val;
+      }
+    }
+    if (rangeHeader) headers.Range = rangeHeader;
+    return headers;
+  }
+
+  private async probeHlsMedia(
+    playlistUrl: string,
+    extraHeaders: Record<string, string>,
+    depth = 0,
+  ): Promise<ProbeStreamResult> {
+    try {
+      const res = await outboundGet<string>(playlistUrl, {
+        responseType: 'text',
+        headers: this.buildProbeHeaders(extraHeaders),
+        timeout: 6000,
+        maxRedirects: 5,
+        validateStatus: (s) => s >= 200 && s < 400,
+        transformResponse: [(d) => d],
+      });
+      const text =
+        typeof res.data === 'string' ? res.data : String(res.data ?? '');
+      if (!text.includes('#EXTM3U')) {
+        return { ok: false, reason: '非有效 HLS 播放列表' };
+      }
+
+      const lines = text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+
+      // Master playlist：下钻到首个变体子列表继续验证
+      if (text.includes('#EXT-X-STREAM-INF') && depth < 1) {
+        let pickNext = false;
+        for (const line of lines) {
+          if (line.startsWith('#EXT-X-STREAM-INF')) {
+            pickNext = true;
+            continue;
+          }
+          if (pickNext && !line.startsWith('#')) {
+            const variantUrl = new URL(line, playlistUrl).toString();
+            return this.probeHlsMedia(variantUrl, extraHeaders, depth + 1);
+          }
+        }
+        return { ok: false, reason: 'HLS 主列表缺少子流' };
+      }
+
+      let totalDurationSec = 0;
+      const segments: string[] = [];
+      for (const line of lines) {
+        if (line.startsWith('#EXTINF:')) {
+          const sec = parseFloat(line.slice(8).split(',')[0]);
+          if (Number.isFinite(sec) && sec > 0) totalDurationSec += sec;
+          continue;
+        }
+        if (line.startsWith('#')) continue;
+        segments.push(line);
+      }
+
+      if (
+        segments.length === 0 ||
+        (segments.length < MIN_PROBE_HLS_SEGMENTS &&
+          totalDurationSec < MIN_PROBE_HLS_DURATION_SEC)
+      ) {
+        return {
+          ok: false,
+          reason: 'HLS 片段过少或时长过短',
+          durationSec: Math.round(totalDurationSec),
+        };
+      }
+
+      // 校验首片实际可拉取（仅读响应头立即关闭流，避免源站忽略 Range 时拉完整片）
+      const firstSegUrl = new URL(segments[0], playlistUrl).toString();
+      const segRes = await outboundGet<NodeJS.ReadableStream>(firstSegUrl, {
+        responseType: 'stream',
+        headers: this.buildProbeHeaders(extraHeaders, 'bytes=0-1'),
+        timeout: 5000,
+        maxRedirects: 5,
+        validateStatus: (s) => s >= 200 && s < 400,
+      });
+      (segRes.data as any)?.on?.('error', () => undefined);
+      (segRes.data as any)?.destroy?.();
+      const segCt = String(segRes.headers['content-type'] || '').toLowerCase();
+      if (segCt.includes('text/html') || segCt.includes('application/json')) {
+        return { ok: false, reason: 'HLS 首片返回非视频内容' };
+      }
+
+      return {
+        ok: true,
+        playMode: 'hls',
+        durationSec:
+          totalDurationSec > 0 ? Math.round(totalDurationSec) : undefined,
+      };
+    } catch (e) {
+      const status = (e as any)?.response?.status;
+      if (status === 429) {
+        return { ok: false, rateLimited: true, reason: 'HLS 源站限流 (429)' };
+      }
+      return { ok: false, reason: 'HLS 播放列表或首片不可达' };
+    }
+  }
+
+  private async probeDirectMedia(
+    mediaUrl: string,
+    extraHeaders: Record<string, string>,
+  ): Promise<ProbeStreamResult> {
+    try {
+      const res = await outboundGet<NodeJS.ReadableStream>(mediaUrl, {
+        responseType: 'stream',
+        headers: this.buildProbeHeaders(extraHeaders, 'bytes=0-1023'),
+        timeout: 6000,
+        maxRedirects: 5,
+        validateStatus: (s) => s >= 200 && s < 400,
+      });
+      // 拿到状态码与响应头后立即关闭流，防止源站忽略 Range 返回 200 整文件把内存打爆
+      (res.data as any)?.on?.('error', () => undefined);
+      (res.data as any)?.destroy?.();
+      const ct = String(res.headers['content-type'] || '').toLowerCase();
+      if (
+        ct.includes('text/html') ||
+        ct.includes('text/plain') ||
+        ct.includes('application/json') ||
+        ct.includes('application/xml')
+      ) {
+        return { ok: false, reason: '直链返回非视频内容' };
+      }
+
+      const contentRange = String(res.headers['content-range'] || '');
+      let totalSize = 0;
+      const rangeMatch = /bytes\s+\d+-\d+\/(\d+)/i.exec(contentRange);
+      if (rangeMatch) {
+        totalSize = parseInt(rangeMatch[1], 10);
+      } else if (res.status === 200) {
+        totalSize = parseInt(String(res.headers['content-length'] || '0'), 10);
+      }
+
+      if (totalSize > 0 && totalSize < MIN_PROBE_MP4_BYTES) {
+        return {
+          ok: false,
+          reason: '视频体积过小，疑似占位/广告片段',
+          sizeBytes: totalSize,
+        };
+      }
+
+      return {
+        ok: true,
+        playMode: 'stream',
+        sizeBytes: totalSize > 0 ? totalSize : undefined,
+      };
+    } catch (e) {
+      const status = (e as any)?.response?.status;
+      if (status === 429) {
+        return { ok: false, rateLimited: true, reason: '视频源站限流 (429)' };
+      }
+      return { ok: false, reason: '直链不可达或被拒绝' };
+    }
+  }
+
+  /**
    * 流媒体会话：
    * - 若 streamUrl 已是 m3u8/mp4 → 直接代理
    * - 若是剧集播放页（Animeko 搜源产出）→ 再 resolve 真实视频地址
@@ -228,13 +500,23 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
           dto.sourceName || 'manual'
         }]: ${url.slice(0, 120)}`,
       );
-      const resolved = await this.sourceSearch.resolvePlayCandidate(userId, {
-        streamUrl: url,
-        factoryId: dto.factoryId,
-        sourceName: dto.sourceName,
-        apiParams: dto.apiParams,
-        headers,
-      });
+      let resolved: { url: string; headers?: Record<string, string> } | null;
+      try {
+        resolved = await this.sourceSearch.resolvePlayCandidate(userId, {
+          streamUrl: url,
+          factoryId: dto.factoryId,
+          sourceName: dto.sourceName,
+          apiParams: dto.apiParams,
+          headers,
+        });
+      } catch (e) {
+        if (e instanceof JsonApiRateLimitError) {
+          throw new BadRequestException(
+            '源站请求过于频繁，请稍后重试或切换其他线路',
+          );
+        }
+        throw e;
+      }
       if (resolved?.url && this.looksLikeMedia(resolved.url)) {
         url = resolved.url;
         // 以解析阶段产出的请求头为准（严格遵循显式空 Referer 与 json-api 头隔离）
@@ -251,6 +533,14 @@ export class PlaybackService implements OnModuleInit, OnModuleDestroy {
           '无法从播放页解析出视频地址，请换线路或数据源',
         );
       }
+    }
+
+    if (isLikelyPlaceholderMedia(url)) {
+      this.sourceSearch.invalidateResolvedCandidate(userId, dto);
+      this.sourceSearch.recordPlaybackFailure(dto.factoryId, dto.sourceName);
+      throw new BadRequestException(
+        '解析到疑似占位/广告视频，请换线路或数据源',
+      );
     }
 
     let isHls = this.looksLikeHlsPlaylist(url);

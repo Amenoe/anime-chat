@@ -545,6 +545,10 @@ function recordProgressAndSnapshot(currentTime: number, force = false) {
 
 function onTimeUpdate(currentTime: number) {
   recordProgressAndSnapshot(currentTime, false)
+  const video = playerRef.value?.getPlayer()?.video
+  if (video && !video.paused) {
+    sourceSearch.onPlaybackStarted(video.duration, currentTime)
+  }
   if (!isHost.value) {
     checkRateReset(currentTime)
     return
@@ -559,8 +563,9 @@ function onPlay(currentTime: number) {
   if (isHost.value) {
     roomStore.sendControl('play', { position: currentTime })
   }
-  // 真正开始播：停止自动换源
-  sourceSearch.onPlaybackStarted()
+  // 真正开始播：结合视频时长校验（拦截 6 秒假片），确认有效后停止自动换源并记忆站点
+  const duration = playerRef.value?.getPlayer()?.video?.duration
+  sourceSearch.onPlaybackStarted(duration, currentTime)
 }
 
 function onPause(currentTime: number) {

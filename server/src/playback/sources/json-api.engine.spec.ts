@@ -1,5 +1,9 @@
 import type { ParsedMediaSourceEntry } from '../../media-source/media-source.service';
-import { JsonApiHttpRequest, JsonApiSourceEngine } from './json-api.engine';
+import {
+  JsonApiHttpRequest,
+  JsonApiRateLimitError,
+  JsonApiSourceEngine,
+} from './json-api.engine';
 
 describe('JsonApiSourceEngine', () => {
   const xifanNextEntry: ParsedMediaSourceEntry = {
@@ -223,5 +227,57 @@ describe('JsonApiSourceEngine', () => {
     const resolved = await engine.resolvePlayback(aniWatch, hits[0].apiParams!);
     expect(resolved?.url).toBe('https://cdn.aniwatch.test/ep1.mp4');
     expect(resolved?.headers?.Referer).toBe('https://www.aniwatch.top/');
+  });
+
+  it('short-circuits with JsonApiRateLimitError on HTTP 429 without retry storm during cooldown', async () => {
+    let playAttempts = 0;
+    const engine = new JsonApiSourceEngine(async (req) => {
+      if (req.url.endsWith('/issue-web-playback')) {
+        playAttempts += 1;
+        if (playAttempts === 1) {
+          return { status: 429, data: 'Too Many Requests' };
+        }
+        return {
+          status: 200,
+          data: JSON.stringify({
+            candidates: [
+              { source_name: '主线-1', url: 'https://cdn1.xf.test/11.mp4' },
+            ],
+          }),
+        };
+      }
+      return { status: 404, data: '' };
+    }, 15_000);
+
+    // 首次遇到 429：立即抛 JsonApiRateLimitError，不再原地重发第二次
+    await expect(
+      engine.resolvePlayback(xifanNextEntry, {
+        id: '203950',
+        subjectId: '3446',
+        channel: '主线-1',
+      }),
+    ).rejects.toBeInstanceOf(JsonApiRateLimitError);
+    expect(playAttempts).toBe(1);
+    expect(engine.getRateLimitRemainingMs('稀饭动漫 Next')).toBeGreaterThan(0);
+
+    // 冷却期内再试同站其他线路：直接熔断，0 次上游请求
+    await expect(
+      engine.resolvePlayback(xifanNextEntry, {
+        id: '203950',
+        subjectId: '3446',
+        channel: '主线-2',
+      }),
+    ).rejects.toBeInstanceOf(JsonApiRateLimitError);
+    expect(playAttempts).toBe(1);
+
+    // 冷却结束后恢复正常签发
+    engine.clearRateLimit('稀饭动漫 Next');
+    const resolved = await engine.resolvePlayback(xifanNextEntry, {
+      id: '203950',
+      subjectId: '3446',
+      channel: '主线-1',
+    });
+    expect(resolved?.url).toBe('https://cdn1.xf.test/11.mp4');
+    expect(playAttempts).toBe(2);
   });
 });

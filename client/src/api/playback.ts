@@ -68,6 +68,24 @@ export type StreamPlaybackBody = {
   apiParams?: Record<string, string>
 }
 
+export type ProbeStreamBody = {
+  streamUrl: string
+  headers?: Record<string, string>
+  factoryId?: string
+  sourceName?: string
+  apiParams?: Record<string, string>
+}
+
+export type ProbeStreamResult = {
+  ok: boolean
+  rateLimited?: boolean
+  retryAfterMs?: number
+  reason?: string
+  playMode?: 'stream' | 'hls'
+  durationSec?: number
+  sizeBytes?: number
+}
+
 export type AutoPlaybackBody = {
   keyword: string
   episodeSort: number
@@ -128,6 +146,16 @@ export function searchPlaybackSources(keyword: string, episodeSort: number, altK
     url: '/playback/search',
     params: { keyword, episodeSort, altKeyword },
     timeout: 60000,
+  })
+}
+
+/** 流媒体候选轻量探针（不建会话、不广播，供自动选源跨站并发赛马） */
+export function probeStreamCandidate(data: ProbeStreamBody) {
+  return request.post<ProbeStreamResult>({
+    url: '/playback/probe',
+    data,
+    timeout: 12000,
+    silentError: true,
   })
 }
 
