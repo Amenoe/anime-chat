@@ -45,6 +45,8 @@ const EVENT_LABELS: Record<string, string> = {
   'room.lobby.join': '放映大厅加入房间',
   'room.collect.change': '放映室内变更追番状态',
   'user.anime.watch': '我的追番一键进放映室',
+  'home.recent.watch': '首页最近播放续播',
+  'home.recent.collect': '首页最近播放快捷追番',
 
   // ── 搜索 ──────────────────────────────────────────
   'search.submit': '提交搜索',

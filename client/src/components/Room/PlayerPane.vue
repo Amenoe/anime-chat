@@ -157,7 +157,8 @@ import {
   type PlaybackSessionView,
 } from '@/api/playback'
 import { extractQuality } from '@/utils/source-quality'
-import { addPlayHistory } from '@/utils/play-history'
+import { addPlayHistory, updatePlayProgress } from '@/utils/play-history'
+import { captureVideoFrame, savePlaySnapshot } from '@/utils/play-snapshots'
 import AnimePlayer from '@/components/Player/AnimePlayer.vue'
 import SourceDrawer from '@/components/Room/SourceDrawer.vue'
 import { useSourceSearch } from '@/composables/useSourceSearch'
@@ -499,6 +500,11 @@ watch(
 
 let lastHeartbeat = 0
 const HEARTBEAT_INTERVAL = 8000
+let lastProgressSaveAt = 0
+let lastSnapshotAt = 0
+let snapshotBusy = false
+const PROGRESS_SAVE_INTERVAL = 15000
+const SNAPSHOT_INTERVAL = 35000
 
 const { checkRateReset } = usePlaybackSync({
   isHost,
@@ -506,7 +512,39 @@ const { checkRateReset } = usePlaybackSync({
   playerRef,
 })
 
+function recordProgressAndSnapshot(currentTime: number, force = false) {
+  const aid = bangumiId.value
+  const video = playerRef.value?.getPlayer()?.video ?? null
+  if (!aid || !Number.isFinite(currentTime) || currentTime < 5) return
+
+  const now = Date.now()
+  const epSort = currentEpisodeSort.value ?? null
+  const duration = video?.duration
+
+  if (force || now - lastProgressSaveAt >= PROGRESS_SAVE_INTERVAL) {
+    lastProgressSaveAt = now
+    updatePlayProgress(aid, currentTime, duration, epSort)
+  }
+
+  if (!video || snapshotBusy) return
+  if (!force && (video.paused || currentTime < 15 || now - lastSnapshotAt < SNAPSHOT_INTERVAL)) {
+    return
+  }
+
+  snapshotBusy = true
+  void captureVideoFrame(video)
+    .then((blob) => {
+      if (!blob) return
+      lastSnapshotAt = Date.now()
+      return savePlaySnapshot(aid, epSort, currentTime, blob)
+    })
+    .finally(() => {
+      snapshotBusy = false
+    })
+}
+
 function onTimeUpdate(currentTime: number) {
+  recordProgressAndSnapshot(currentTime, false)
   if (!isHost.value) {
     checkRateReset(currentTime)
     return
@@ -526,6 +564,7 @@ function onPlay(currentTime: number) {
 }
 
 function onPause(currentTime: number) {
+  recordProgressAndSnapshot(currentTime, true)
   if (!isHost.value) return
   roomStore.sendControl('pause', { position: currentTime })
 }
@@ -540,11 +579,18 @@ watch(
   () => playbackState.value?.stream_url || playbackState.value?.session_id,
   (val) => {
     if (!val || !bangumiId.value) return
+    lastProgressSaveAt = 0
+    lastSnapshotAt = 0
+    const ep =
+      currentEpisodeSort.value != null
+        ? episodeList.value.find((item) => item.sort === currentEpisodeSort.value)
+        : undefined
     addPlayHistory({
       bangumiId: bangumiId.value,
       title: animeTitle.value || `番剧 #${bangumiId.value}`,
       cover: homeStore.animeDetail?.images?.common || '',
       episodeSort: currentEpisodeSort.value ?? null,
+      episodeName: ep?.name_cn || ep?.name || undefined,
       time: Date.now(),
     })
   },
@@ -565,6 +611,10 @@ function onDrawerClosed() {
 }
 
 onBeforeUnmount(() => {
+  const video = playerRef.value?.getPlayer()?.video ?? null
+  if (video && Number.isFinite(video.currentTime) && video.currentTime >= 5) {
+    recordProgressAndSnapshot(video.currentTime, true)
+  }
   stopPoll()
   sourceSearch.teardown()
 })
