@@ -1,5 +1,6 @@
 <template>
   <div class="app-header">
+    <AnnouncementBell />
     <button
       type="button"
       class="app-header__theme"
@@ -36,6 +37,7 @@
 
 <script setup lang="ts">
 import LoginDialog from '@/components/Login/LoginDialog.vue'
+import AnnouncementBell from '@/components/Announcement/AnnouncementBell.vue'
 import router from '@/router'
 import { useLoginStore } from '@/stores/modules/login'
 import { DEFAULT_AVATAR, resolveAvatarUrl } from '@/utils/avatar'
